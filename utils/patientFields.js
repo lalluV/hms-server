@@ -76,6 +76,8 @@ const LEGACY_PATIENT_KEYS = [
   "followUpPlan",
   "counselling",
   "summarySections",
+  "documentSections",
+  "sectionOverrides",
   "dischargeMedications",
   "repeatLabs",
   "procedures",
@@ -111,7 +113,8 @@ function assignPersonEdits(patient, source) {
   if (!patient || !source) return;
   for (const key of PERSON_EDIT_KEYS) {
     if (source[key] === undefined || source[key] === null) continue;
-    if (typeof source[key] === "string" && !String(source[key]).trim()) continue;
+    if (typeof source[key] === "string" && !String(source[key]).trim())
+      continue;
     patient[key] = source[key];
   }
   if (Array.isArray(source.modifiedBy) && source.modifiedBy.length) {
@@ -133,7 +136,8 @@ function presentPatient(patient, { admission = null, roster = "" } = {}) {
   const obj = toPlain(patient) || {};
   for (const key of LEGACY_PATIENT_KEYS) delete obj[key];
 
-  const open = admission && admission.patient_status === "Admitted" ? admission : null;
+  const open =
+    admission && admission.patient_status === "Admitted" ? admission : null;
   if (roster === "discharged") {
     obj.patient_type = "OP";
     obj.active = false;
@@ -221,7 +225,10 @@ async function loadRosterSets(IPAdmission, Prescription, hospitalId, Patient) {
   for (const row of dischargedRows) {
     const id = String(row.patientId || "");
     if (!id || openIds.has(id)) continue;
-    const day = String(row.dischargeDate || row.dischargedAt || "").slice(0, 10);
+    const day = String(row.dischargeDate || row.dischargedAt || "").slice(
+      0,
+      10,
+    );
     const prev = latestDischarge.get(id);
     if (!prev || day > prev) latestDischarge.set(id, day || prev || "");
   }

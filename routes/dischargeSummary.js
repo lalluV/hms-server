@@ -107,19 +107,18 @@ SECTION ORDER (include a section only when the record has facts for it):
 5. Allergies
 6. Procedure / Surgery — name and date only
 7. History of presenting complaints
-8. Emergency evaluation — casualty care, when present
-9. Condition on admission — vitals on arrival
-10. General / Physical examination
-11. Systemic examination
-12. Course in hospital
-13. OT findings
-14. Condition on discharge — status, destination, discharge vitals
-15. Discharge medications — name, route, frequency, when, duration, instructions
-16. Diet care
-17. Discharge advice
-18. Review / Follow-up
-19. Urgent care — when to return to emergency
-20. Emergency contact
+8. General / Physical examination
+9. Systemic examination
+10. Course in hospital
+11. OT findings
+12. Condition on discharge — status, destination, discharge vitals
+13. Discharge medications — name, route, frequency, when, duration, instructions
+14. Diet care
+15. Discharge advice
+16. Review / Follow-up
+17. Urgent care — when to return to emergency
+18. Emergency contact
+Clinical sections returned in summarySections, including Emergency evaluation, are printed as their own headings in that list's order. Do not add a second Emergency evaluation heading.
 Do not include sections titled Treatment during stay, Inpatient Treatment Given, or Investigations during hospitalization.`;
 
 const DISCHARGE_SUMMARY_USER_PROMPT = (
@@ -132,8 +131,7 @@ Before writing:
 - For vitals: describe trends (e.g. "BP remained 120–140/70–85 mmHg; SpO2 stable at 96–98%")
 - For investigations.abnormalFindings: list only clinically significant results with interpretation
 - For insulinChart: summarize control status, dose range, and insulin types used
-- For Emergency / Casualty: include an "Emergency evaluation" section whenever emergencyAssessment, MLC number, presenting complaints in ER, or casualty treatment are present
-- If summarySections exist in patientData, incorporate these case-tailored sections into the clinical summary and hospital course
+- If summarySections exist in patientData, copy each one in as its own section, in the given order, including "Emergency evaluation" when it is present. Do not rebuild Emergency evaluation from raw casualty fields; use that section's content.
 
 Patient Data:
 ${JSON.stringify(patientData, null, 2)}`;

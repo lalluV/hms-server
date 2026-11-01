@@ -39,6 +39,10 @@ const dischargeSummarySchema = new mongoose.Schema(
 
     // Dynamic case-tailored clinical sections
     summarySections: [mongoose.Schema.Types.Mixed],
+    // Flat Document heading order (system + custom peers)
+    documentSections: [mongoose.Schema.Types.Mixed],
+    // Discharge-only text for record-based headings (allergies, history…); patient record untouched
+    sectionOverrides: mongoose.Schema.Types.Mixed,
 
     // Clinical orders. These are the only medication and lab lists.
     dischargeMedications: [mongoose.Schema.Types.Mixed],
@@ -64,7 +68,7 @@ const dischargeSummarySchema = new mongoose.Schema(
     },
     lastSavedAt: { type: Date, default: Date.now },
   },
-  { strict: true, timestamps: true }
+  { strict: true, timestamps: true },
 );
 
 dischargeSummarySchema.index({ hospitalId: 1, UMRNo: 1 });

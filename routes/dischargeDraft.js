@@ -31,6 +31,8 @@ const DISCHARGE_FIELDS = [
   "followUpPlan",
   "counselling",
   "summarySections",
+  "documentSections",
+  "sectionOverrides",
   "dischargeMedications",
   "repeatLabs",
   "procedures",
@@ -287,12 +289,10 @@ router.get("/:umrNo", async (req, res) => {
       admissionId: String(req.query.admissionId || "").trim(),
     });
     if (resolved === undefined) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          error: "Admission not found for this patient",
-        });
+      return res.status(404).json({
+        success: false,
+        error: "Admission not found for this patient",
+      });
     }
     const admissionId = resolved || "";
     const admissionScope = resolved ? { admissionId: resolved } : {};
@@ -468,12 +468,10 @@ router.post("/:umrNo", async (req, res) => {
       admissionId: String(req.body.admissionId || "").trim(),
     });
     if (resolved === undefined) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          error: "Admission not found for this patient",
-        });
+      return res.status(404).json({
+        success: false,
+        error: "Admission not found for this patient",
+      });
     }
     const admissionScope = resolved ? { admissionId: resolved } : {};
 
@@ -576,12 +574,10 @@ router.delete("/:umrNo", async (req, res) => {
       admissionId: String(req.query.admissionId || "").trim(),
     });
     if (!resolved) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          error: "Admission not found for this patient",
-        });
+      return res.status(404).json({
+        success: false,
+        error: "Admission not found for this patient",
+      });
     }
 
     const query = { UMRNo: umrNo, admissionId: resolved };

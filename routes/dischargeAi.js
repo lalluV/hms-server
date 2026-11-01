@@ -11,12 +11,15 @@
 
 const express = require("express");
 const router = express.Router();
-const { applyEntitlementsNoTenantDb } = require("../utils/applyTenantEntitlements");
+const {
+  applyEntitlementsNoTenantDb,
+} = require("../utils/applyTenantEntitlements");
 
 applyEntitlementsNoTenantDb(router, { moduleKey: "core" });
 const axios = require("axios");
 const {
   aiCompletionWithFallback,
+  callOpenAiFallback,
 } = require("../utils/aiCompletionWithFallback");
 const {
   eventScopeFromRecord,
@@ -26,9 +29,7 @@ const {
 const OPENAI_API_BASE_URL = "https://api.openai.com/v1";
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL =
-  process.env.OPENAI_FALLBACK_MODEL ||
-  process.env.OPENAI_MODEL ||
-  "gpt-6-luna";
+  process.env.OPENAI_FALLBACK_MODEL || process.env.OPENAI_MODEL || "gpt-6-luna";
 const PARSE_NOTE_MODEL =
   process.env.GEMINI_PARSE_MODEL ||
   process.env.GEMINI_TRANSCRIBE_MODEL ||
@@ -66,6 +67,7 @@ DISCHARGE SUMMARY FOLLOW-UP MODE — PATCH ONLY
 - SOS / PRN / as-needed medicines (same as OPD): set duration to exactly "as needed" — do NOT invent a day count (never "5 days" for SOS). Put SOS in directions; quantity may still be set (e.g. 10) when useful.
 - If the doctor states both SOS and an explicit course (e.g. "pcm sos 5 days"), keep that day count as duration.
 - Include accurate dosage, frequency, route, and plain English instructions.
+- Every added or edited medicine MUST include "instructions": one short how-to-take sentence (dose, time of day, before or after food, and any caution the doctor stated). Copy that same sentence into "directions". Do not leave instructions empty when a schedule is known.
 - Only "add" actions apply for take-home medicines (or "remove" to drop a drug).
 
 2. DISCHARGE LAB INVESTIGATIONS / REPEAT TESTS:
@@ -121,7 +123,8 @@ Return exactly this JSON shape:
         "name": "Exact Brand or Generic Name (strip Tab/Inj/Cap)",
         "type": "Tablet" | "Capsules" | "Syrup" | "Ointment" | "Drops" | "Inhaler" | "Sachet",
         "duration": "5 days | as needed",
-        "directions": "Directions in plain English",
+        "directions": "1 tablet in the morning and night after food for 5 days",
+        "instructions": "1 tablet in the morning and night after food for 5 days",
         "dosages": [ { "time": "Morning" | "Afternoon" | "Evening" | "Night", "amount": 1, "beforeFood": false } ]
       }
     }
@@ -214,8 +217,7 @@ REMINDER: Output minimal JSON patch. Omit dischargeFields when unchanged; never 
 
 /** Apply AI dischargeFields delta without wiping existing text with empty placeholders. */
 function mergeDischargeFieldsPatch(existing = {}, incoming = {}) {
-  const prev =
-    existing && typeof existing === "object" ? { ...existing } : {};
+  const prev = existing && typeof existing === "object" ? { ...existing } : {};
   const inc = incoming && typeof incoming === "object" ? incoming : {};
 
   const pickText = (key, fallback = "") => {
@@ -239,7 +241,10 @@ function mergeDischargeFieldsPatch(existing = {}, incoming = {}) {
     const d = String(inc.dischargeDate).trim();
     if (d) next.dischargeDate = d;
   }
-  if (inc.lengthOfStay !== undefined && !Number.isNaN(Number(inc.lengthOfStay))) {
+  if (
+    inc.lengthOfStay !== undefined &&
+    !Number.isNaN(Number(inc.lengthOfStay))
+  ) {
     next.lengthOfStay = Number(inc.lengthOfStay);
   }
   if (Array.isArray(inc.summarySections) && inc.summarySections.length > 0) {
@@ -270,6 +275,318 @@ function parseFollowUpDeltaJson(content) {
 
   return JSON.parse(raw);
 }
+
+function medicineInstructionSentence(...sources) {
+  for (const source of sources) {
+    const sentence = String(
+      source?.instructions ||
+        source?.directions ||
+        source?.patientDirections ||
+        "",
+    ).trim();
+    if (sentence) return sentence;
+  }
+  return "";
+}
+
+function withMedicineInstructions(med = {}, ...fallbacks) {
+  const sentence = medicineInstructionSentence(med, ...fallbacks);
+  if (!sentence) return med;
+  return {
+    ...med,
+    instructions: sentence,
+    directions: sentence,
+    patientDirections: sentence,
+  };
+}
+
+function applyMedicineOps(current, ops, clear = false) {
+  let medicines = !clear && Array.isArray(current) ? [...current] : [];
+  for (const op of Array.isArray(ops) ? ops : []) {
+    const matchName = String(op?.match || op?.medicine?.name || "")
+      .trim()
+      .toLowerCase();
+    const kind = String(op?.op || "").toLowerCase();
+
+    if (kind === "add" && op.medicine) {
+      const medicine = withMedicineInstructions(op.medicine);
+      medicines.push({
+        ...medicine,
+        duration: resolveDischargeMedicineDuration(medicine),
+        action: "add",
+      });
+    } else if (kind === "remove" && matchName) {
+      medicines = medicines.filter(
+        (m) =>
+          String(m?.name || "")
+            .trim()
+            .toLowerCase() !== matchName,
+      );
+    } else if (kind === "edit" && op.medicine) {
+      const idx = medicines.findIndex(
+        (m) =>
+          String(m?.name || "")
+            .trim()
+            .toLowerCase() === matchName,
+      );
+      if (idx >= 0) {
+        const sentence = medicineInstructionSentence(
+          op.medicine,
+          medicines[idx],
+        );
+        const merged = {
+          ...medicines[idx],
+          ...op.medicine,
+          ...(sentence
+            ? {
+                instructions: sentence,
+                directions: sentence,
+                patientDirections: sentence,
+              }
+            : {}),
+        };
+        medicines[idx] = {
+          ...merged,
+          duration: resolveDischargeMedicineDuration(
+            merged,
+            medicines[idx].duration,
+          ),
+        };
+      } else {
+        const medicine = withMedicineInstructions(op.medicine);
+        medicines.push({
+          ...medicine,
+          duration: resolveDischargeMedicineDuration(medicine),
+          action: "add",
+        });
+      }
+    }
+  }
+  return medicines;
+}
+
+/** Repeat / recommended post-discharge investigations. */
+function applyLabOps(current, ops, clear = false) {
+  let labTests = !clear && Array.isArray(current) ? [...current] : [];
+  for (const op of Array.isArray(ops) ? ops : []) {
+    const matchName = String(op?.match || op?.name || "")
+      .trim()
+      .toLowerCase();
+    const kind = String(op?.op || "").toLowerCase();
+
+    if (kind === "add" && op.name) {
+      if (
+        !labTests.some(
+          (t) =>
+            String(t?.name || t || "")
+              .trim()
+              .toLowerCase() === String(op.name).trim().toLowerCase(),
+        )
+      ) {
+        labTests.push({ name: op.name, action: "add", origin: "review" });
+      }
+    } else if (
+      (kind === "remove" || kind === "stop" || kind === "delete") &&
+      matchName
+    ) {
+      labTests = labTests.filter(
+        (t) =>
+          String(t?.name || t || "")
+            .trim()
+            .toLowerCase() !== matchName,
+      );
+    }
+  }
+  return labTests;
+}
+
+const DOCUMENT_SECTION_OPS = new Set([
+  "update",
+  "rename",
+  "add",
+  "remove",
+  "move",
+  "hide",
+  "show",
+]);
+
+const OP_ALIASES = {
+  edit: "update",
+  replace: "update",
+  rewrite: "update",
+  set: "update",
+  append: "update",
+  delete: "remove",
+  insert: "add",
+  create: "add",
+  retitle: "rename",
+  reorder: "move",
+};
+
+function normalizeKey(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function opContentText(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((line) => String(line ?? "").trim())
+      .filter(Boolean)
+      .map((line) => (/^[-•*]\s/.test(line) ? line : `- ${line}`))
+      .join("\n");
+  }
+  if (value === undefined || value === null) return null;
+  return String(value);
+}
+
+/**
+ * Drop ops that reference unknown sections or try to rewrite structured ones.
+ * Models sometimes reference a heading by its title instead of its id, so both resolve.
+ */
+function sanitizeSectionOps(ops, sections) {
+  const list = (Array.isArray(sections) ? sections : []).filter(
+    (s) => s && s.id,
+  );
+  const byId = new Map(list.map((s) => [String(s.id), s]));
+  const byTitle = new Map(list.map((s) => [normalizeKey(s.title), s]));
+  const resolve = (ref) => {
+    if (ref === undefined || ref === null || ref === "") return null;
+    return (
+      byId.get(String(ref)) ||
+      byTitle.get(normalizeKey(ref)) ||
+      list.find((s) => normalizeKey(s.id) === normalizeKey(ref)) ||
+      null
+    );
+  };
+
+  const out = [];
+  for (const raw of Array.isArray(ops) ? ops : []) {
+    if (!raw || typeof raw !== "object") continue;
+    let op = String(raw.op || raw.action || raw.type || "").toLowerCase();
+    op = OP_ALIASES[op] || op;
+    if (!DOCUMENT_SECTION_OPS.has(op)) continue;
+    const afterRef =
+      raw.afterId ?? raw.after ?? raw.afterSectionId ?? raw.afterTitle;
+    const afterTarget = resolve(afterRef);
+
+    if (op === "add") {
+      const title = String(raw.title || raw.heading || "").trim();
+      if (!title) continue;
+      // An "add" that names an existing heading is really an update.
+      const existing = byTitle.get(normalizeKey(title));
+      const content = opContentText(raw.content ?? raw.text) || "";
+      if (existing && existing.editable && content) {
+        out.push({ op: "update", id: existing.id, content });
+        continue;
+      }
+      out.push({
+        op,
+        title,
+        content,
+        afterId: afterTarget ? afterTarget.id : null,
+      });
+      continue;
+    }
+
+    const target = resolve(
+      raw.id ?? raw.sectionId ?? raw.section ?? raw.target ?? raw.title,
+    );
+    if (!target) continue;
+    const id = target.id;
+    if (op === "update") {
+      if (!target.editable) continue;
+      const content =
+        target.format === "html"
+          ? (raw.content ?? raw.text ?? raw.value)
+          : opContentText(raw.content ?? raw.text ?? raw.value);
+      if (content === undefined || content === null) continue;
+      const html = String(content);
+      // HTML sections must come back as HTML. A plain rewrite is dropped so
+      // chips, tables and labels on the document are not flattened.
+      if (target.format === "html" && !/<[a-z][\s\S]*>/i.test(html)) continue;
+      if (target.format === "html") {
+        const styled = [
+          "discharge-er-block",
+          "prescription-vitals",
+          "prescription-vital",
+        ];
+        const dropped = styled.some(
+          (cls) =>
+            String(target.content || "").includes(cls) && !html.includes(cls),
+        );
+        if (dropped) continue;
+      }
+      out.push({
+        op,
+        id,
+        content: target.format === "html" ? html : String(content),
+      });
+    } else if (op === "rename") {
+      if (target.kind !== "custom") continue;
+      const title = String(raw.newTitle || raw.title || "").trim();
+      if (title && normalizeKey(title) !== normalizeKey(target.title)) {
+        out.push({ op, id, title });
+      }
+    } else if (op === "remove") {
+      // Standard headings are hidden instead of deleted.
+      out.push({ op: target.kind === "custom" ? "remove" : "hide", id });
+    } else if (op === "move") {
+      const afterId = afterTarget ? afterTarget.id : null;
+      if (afterId === id) continue;
+      out.push({ op, id, afterId });
+    } else {
+      out.push({ op, id });
+    }
+  }
+  return out;
+}
+
+const DISCHARGE_DOCUMENT_EDIT_ADDENDUM = `
+
+DISCHARGE SUMMARY DOCUMENT EDIT MODE
+You edit the discharge summary DOCUMENT the doctor is looking at. It is an ordered list of headings (sections).
+Each section has: id, title, kind ("system" | "custom"), visible, editable, format ("text" | "html"), content.
+- editable=true and format="text": rewrite it with an "update" op (send the FULL new content of that section).
+  "Emergency evaluation", when present, is one of these text sections. Edit it like any other heading. Arrival vitals belong in that section, not in a "Condition on admission" heading.
+- editable=false (medicines, repeat labs, investigations, consultants, condition on discharge): never "update" these.
+  Change medicines via medicineOps, repeat labs via labOps, condition/destination via fieldOps.
+
+SECTION OPS (return only what the instruction asks for):
+- { "op": "update", "id": "...", "content": "- point\\n- point" }
+- { "op": "rename", "id": "...", "title": "New title" }            (custom sections only)
+- { "op": "add", "title": "Biopsy findings", "content": "- ...", "afterId": "<id of section it should follow, or null for top>" }
+- { "op": "remove", "id": "..." }                                   (custom deleted; standard ones get hidden)
+- { "op": "move", "id": "...", "afterId": "<id or null for top>" }
+- { "op": "hide", "id": "..." } / { "op": "show", "id": "..." }
+
+RULES:
+- Every change the doctor asks for MUST appear as an op. Never only describe a change in assistantReply.
+- "id" must be copied exactly from DOCUMENT SECTIONS (not the title).
+- To add points to an existing section, "update" it with its old content plus the new lines.
+- If new information contradicts a line (e.g. "No known drug allergies" vs a new allergy), replace that line instead of keeping both.
+- If FOCUSED SECTION is given, change only that section unless the instruction clearly names others.
+- Keep wording the doctor did not ask to change. Do not invent clinical facts not present in the document or instruction.
+- Narrative content: short bullet lines starting with "- ", separated by \\n. No long paragraphs.
+- Use existing ids exactly. Never invent ids except for "add".
+- assistantReply: ONE short sentence naming what changed (e.g. "Updated follow-up and added a biopsy section.").
+
+MEDICINE & LAB RULES:
+- Take-home medicines need a duration for scheduled courses (default "5 days"); SOS/PRN use "as needed".
+- Every added or edited medicine MUST include instructions: one short how-to-take sentence (dose, time of day, before or after food, and any caution the doctor stated). Put that same sentence in directions. Do not leave instructions empty when a schedule is known.
+- medicineOps: { "op": "add" | "edit" | "remove", "match": "existing name", "medicine": { name, type, duration, directions, instructions, dosages: [{ time, amount, beforeFood }] } }
+- labOps: { "op": "add" | "remove", "name": "Test name" }
+
+Return exactly this JSON shape:
+{
+  "assistantReply": "",
+  "sectionOps": [],
+  "fieldOps": { "dischargeCondition": "", "dischargeDestination": "" },
+  "medicineOps": [],
+  "labOps": []
+}`;
 
 function isGreetingOnly(text) {
   const t = String(text || "")
@@ -409,97 +726,16 @@ router.post("/review-followup", async (req, res) => {
       }
     }
 
-    // Merge discharge medicines
-    let medicines = Array.isArray(chart.medicines) ? [...chart.medicines] : [];
-    if (delta.clearReviewMedicines) {
-      medicines = [];
-    }
-
-    for (const op of Array.isArray(delta.medicineOps)
-      ? delta.medicineOps
-      : []) {
-      const matchName = String(op?.match || op?.medicine?.name || "")
-        .trim()
-        .toLowerCase();
-      const kind = String(op?.op || "").toLowerCase();
-
-      if (kind === "add" && op.medicine) {
-        medicines.push({
-          ...op.medicine,
-          duration: resolveDischargeMedicineDuration(op.medicine),
-          action: "add",
-        });
-      } else if (kind === "remove" && matchName) {
-        medicines = medicines.filter(
-          (m) =>
-            String(m?.name || "")
-              .trim()
-              .toLowerCase() !== matchName,
-        );
-      } else if (kind === "edit" && op.medicine) {
-        const idx = medicines.findIndex(
-          (m) =>
-            String(m?.name || "")
-              .trim()
-              .toLowerCase() === matchName,
-        );
-        if (idx >= 0) {
-          const merged = { ...medicines[idx], ...op.medicine };
-          medicines[idx] = {
-            ...merged,
-            duration: resolveDischargeMedicineDuration(
-              merged,
-              medicines[idx].duration,
-            ),
-          };
-        } else {
-          medicines.push({
-            ...op.medicine,
-            duration: resolveDischargeMedicineDuration(op.medicine),
-            action: "add",
-          });
-        }
-      }
-    }
-
-    // Merge discharge lab tests (repeat/recommended post-discharge investigations)
-    let labTests = Array.isArray(chart.labTests) ? [...chart.labTests] : [];
-    if (delta.clearReviewLabs) {
-      labTests = [];
-    }
-
-    for (const op of Array.isArray(delta.labOps) ? delta.labOps : []) {
-      const matchName = String(op?.match || op?.name || "")
-        .trim()
-        .toLowerCase();
-      const kind = String(op?.op || "").toLowerCase();
-
-      if (kind === "add" && op.name) {
-        if (
-          !labTests.some(
-            (t) =>
-              String(t?.name || t || "")
-                .trim()
-                .toLowerCase() === String(op.name).trim().toLowerCase(),
-          )
-        ) {
-          labTests.push({
-            name: op.name,
-            action: "add",
-            origin: "review",
-          });
-        }
-      } else if (kind === "remove" || kind === "stop" || kind === "delete") {
-        if (matchName) {
-          labTests = labTests.filter(
-            (t) =>
-              String(t?.name || t || "")
-                .trim()
-                .toLowerCase() !== matchName,
-          );
-        }
-      }
-    }
+    const medicines = applyMedicineOps(
+      chart.medicines,
+      delta.medicineOps,
+      delta.clearReviewMedicines,
+    );
+    const labTests = applyLabOps(
+      chart.labTests,
+      delta.labOps,
+      delta.clearReviewLabs,
+    );
 
     const dischargeFields = mergeDischargeFieldsPatch(
       chart.dischargeFields || {},
@@ -525,6 +761,197 @@ router.post("/review-followup", async (req, res) => {
     });
   }
 });
+
+/**
+ * POST /api/discharge-ai/document-edit
+ * Document-aware AI write: returns small section ops applied directly to the
+ * on-screen discharge document, plus medicine / repeat-lab changes.
+ */
+router.post("/document-edit", async (req, res) => {
+  try {
+    const {
+      instruction,
+      sections = [],
+      focusSectionId = null,
+      medicines = [],
+      labTests = [],
+      dischargeCondition = "",
+      dischargeDestination = "",
+    } = req.body || {};
+
+    if (
+      !instruction ||
+      typeof instruction !== "string" ||
+      !instruction.trim()
+    ) {
+      return res.status(400).json({ error: "instruction is required" });
+    }
+    const safeSections = (Array.isArray(sections) ? sections : [])
+      .filter((s) => s && s.id)
+      .map((s) => ({
+        id: String(s.id),
+        title: String(s.title || ""),
+        kind: s.kind === "custom" ? "custom" : "system",
+        visible: s.visible !== false,
+        editable: Boolean(s.editable),
+        format: s.format === "html" ? "html" : "text",
+        content: String(s.content || "").slice(
+          0,
+          s.format === "html" ? 20000 : 6000,
+        ),
+      }));
+    const focus =
+      focusSectionId &&
+      safeSections.some((s) => s.id === String(focusSectionId))
+        ? String(focusSectionId)
+        : null;
+
+    const userPrompt = `DOCUMENT SECTIONS (in printed order):
+${JSON.stringify(safeSections)}
+
+TAKE-HOME MEDICINES:
+${JSON.stringify(Array.isArray(medicines) ? medicines : [])}
+
+REPEAT LABS:
+${JSON.stringify(Array.isArray(labTests) ? labTests : [])}
+
+CONDITION: ${dischargeCondition || "—"} | DESTINATION: ${dischargeDestination || "—"}
+${focus ? `FOCUSED SECTION: ${focus}` : "FOCUSED SECTION: none"}
+
+INSTRUCTION:
+${instruction.trim()}
+
+Return the minimal JSON patch.`;
+
+    const messages = [
+      {
+        role: "system",
+        content: `${DISCHARGE_AI_SYSTEM_PROMPT}\n${DISCHARGE_DOCUMENT_EDIT_ADDENDUM}`,
+      },
+      { role: "user", content: userPrompt },
+    ];
+
+    const aiOptions = (maxTokens) => ({
+      geminiModel: PARSE_NOTE_MODEL,
+      openAiModel: OPENAI_MODEL,
+      timeoutMs: Math.min(PARSE_NOTE_TIMEOUT_MS, 30000),
+      maxTokens,
+      responseJson: true,
+    });
+
+    let response;
+    try {
+      response = await aiCompletionWithFallback(
+        messages,
+        aiOptions(REVIEW_FOLLOWUP_DELTA_RETRY_MAX_TOKENS),
+      );
+    } catch (apiError) {
+      console.error(
+        "Discharge document-edit AI error:",
+        apiError?.response?.data || apiError.message,
+      );
+      return res.status(apiError?.status === 503 ? 503 : 502).json({
+        error:
+          apiError?.message ||
+          "AI assistant is temporarily busy. Please try again.",
+      });
+    }
+
+    let content = response?.data?.choices?.[0]?.message?.content || "";
+    let delta;
+    try {
+      delta = parseFollowUpDeltaJson(content);
+    } catch (parseErr) {
+      console.warn(
+        "document-edit JSON parse failed, retrying:",
+        parseErr.message,
+      );
+      try {
+        const retry = await aiCompletionWithFallback(
+          [
+            ...messages,
+            { role: "assistant", content: String(content).slice(0, 4000) },
+            {
+              role: "user",
+              content:
+                "Your previous JSON was invalid or truncated. Return the same edit again as ONE valid, minimal JSON object only.",
+            },
+          ],
+          aiOptions(REVIEW_FOLLOWUP_DELTA_RETRY_MAX_TOKENS),
+        );
+        content = retry?.data?.choices?.[0]?.message?.content || "";
+        delta = parseFollowUpDeltaJson(content);
+      } catch (retryErr) {
+        console.error("document-edit retry failed:", retryErr.message);
+        return res.status(500).json({
+          error: "AI reply was unreadable. Please try again.",
+        });
+      }
+    }
+
+    const rawSectionOps =
+      delta.sectionOps || delta.ops || delta.operations || delta.sections || [];
+    const sectionOps = sanitizeSectionOps(rawSectionOps, safeSections);
+    const medicineOps = Array.isArray(delta.medicineOps)
+      ? delta.medicineOps
+      : [];
+    const labOps = Array.isArray(delta.labOps) ? delta.labOps : [];
+    const fieldOps = {};
+    for (const key of ["dischargeCondition", "dischargeDestination"]) {
+      const value = String(delta?.fieldOps?.[key] || delta?.[key] || "").trim();
+      if (value) fieldOps[key] = value;
+    }
+
+    console.log(
+      `[discharge document-edit] "${instruction.trim().slice(0, 80)}" focus=${
+        focus || "-"
+      } sectionOps ${Array.isArray(rawSectionOps) ? rawSectionOps.length : 0}→${
+        sectionOps.length
+      } meds ${medicineOps.length} labs ${labOps.length}`,
+    );
+
+    return res.json({
+      assistantReply:
+        String(delta.assistantReply || "").trim() || "Updated the document.",
+      sectionOps,
+      fieldOps,
+      medicinesChanged: medicineOps.length > 0,
+      labsChanged: labOps.length > 0,
+      medicines: applyMedicineOps(medicines, medicineOps),
+      labTests: applyLabOps(labTests, labOps),
+    });
+  } catch (error) {
+    console.error("Unexpected error in discharge document-edit:", error);
+    return res
+      .status(500)
+      .json({ error: error?.message || "Internal server error" });
+  }
+});
+
+function isEmptyGeneratedSection(content) {
+  const text = String(content || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .trim();
+  if (!text) return true;
+  const lines = text
+    .split(/\n+/)
+    .map((line) => line.replace(/^[-•*\d.)\s]+/, "").trim())
+    .filter(Boolean);
+  if (!lines.length) return true;
+  return lines.every((line) => {
+    if (
+      /^(none|n\/a|na|nil|not documented|not recorded|no data|—|-|\.{2,}|…)$/i.test(
+        line,
+      )
+    ) {
+      return true;
+    }
+    return /^[^:]{0,48}:\s*(?:…|\.{2,}|—|-|none|n\/a|na|nil|not documented|not recorded)?$/i.test(
+      line,
+    );
+  });
+}
 
 /**
  * POST /api/discharge-ai/synthesize-case
@@ -598,12 +1025,29 @@ router.post("/synthesize-case", async (req, res) => {
         : String(emergencyVitals)
       : "";
 
+    const medicalOfficer = patient.medicalOfficerName || "";
+    const erInvestigations = (
+      Array.isArray(patient.casualtyInvestigations)
+        ? patient.casualtyInvestigations
+        : []
+    )
+      .map((test) =>
+        typeof test === "string"
+          ? test
+          : test?.name || test?.test_name || test?.description || "",
+      )
+      .map((name) => String(name || "").trim())
+      .filter(Boolean)
+      .join(", ");
+
     const erTriageDetails = [
       mlcNo ? `MLC No: ${mlcNo}` : null,
+      medicalOfficer ? `Medical officer: ${medicalOfficer}` : null,
       consciousness ? `Consciousness: ${consciousness}` : null,
       gcs ? `GCS: ${gcs}` : null,
       pupils ? `Pupils: ${pupils}` : null,
-      emergencyVitalsStr ? `Initial ER Vitals: ${emergencyVitalsStr}` : null,
+      emergencyVitalsStr ? `Vitals on arrival: ${emergencyVitalsStr}` : null,
+      erInvestigations ? `Investigations in ER: ${erInvestigations}` : null,
     ]
       .filter(Boolean)
       .join(" | ");
@@ -726,9 +1170,9 @@ Admitted on: ${patient.admissionDate || "N/A"}.
 
 CLINICAL STAY DATA:
 - Reason for Admission / Provisional Diagnosis: ${provisionalDiagnosis || "Not recorded"}
-- Emergency / Casualty Presentation & Complaints: ${emergencyNotes || "None documented"}
-- Emergency Triage & Vitals: ${erTriageDetails || "None recorded"}
-- Emergency / Casualty Medications Given (Immediate ER Care): ${casualtyTreatmentStr || "None recorded"}
+- Emergency / Casualty note: ${emergencyNotes || "None documented"}
+- Emergency evaluation facts (MLC, medical officer, examination, vitals on arrival, ER investigations): ${erTriageDetails || "None recorded"}
+- Medicines given in ER: ${casualtyTreatmentStr || "None recorded"}
 - Operative / Surgical / OT Notes: ${typeof otNotes === "string" ? otNotes : JSON.stringify(otNotes) || "None"}
 - Doctor Daily Progress Notes:
 ${doctorNotes || "No notes"}
@@ -745,12 +1189,28 @@ Use this section order when the record contains the facts. Omit a section when t
 Required titles, in order:
 - History of presenting complaints
 - Emergency evaluation
-- Condition on admission
 - General / Physical examination
 - Systemic examination
 - Course in hospital
 - OT findings
 Do not repeat diagnosis, allergies, discharge medicines, diet, follow-up, or urgent-care warning signs inside summarySections; those are stored in the other JSON fields.
+Never return a section whose content is empty, "None", "Not documented", or only a label with no fact. Omit that heading. The doctor adds an empty heading only when they want one.
+
+EMERGENCY EVALUATION SECTION:
+- There is no separate formatted Emergency evaluation block. The only place for ER care is one summarySections item titled exactly "Emergency evaluation".
+- Include that section whenever any ER fact above is not "None". Omit it only when every ER fact is none.
+- Its content must carry every recorded ER fact, each on its own "- " line, and nothing that belongs in another section. Use these labels when that fact exists:
+  - ER note: …
+  - MLC No: …
+  - Medical officer: …
+  - Consciousness: …
+  - GCS: …
+  - Pupils: …
+  - Vitals on arrival: …
+  - Investigations in ER: …
+  - Medicines given in ER: …
+- Do not drop a recorded fact. Do not invent a value that is not in the stay data. Do not put these lines under History or Course in hospital.
+- Do not create a "Condition on admission" section. Arrival vitals are the "Vitals on arrival" line inside Emergency evaluation.
 
 READABLE CONTENT FORMAT (required):
 - Prefer short lines and bullet points over long paragraphs.
@@ -771,6 +1231,11 @@ Return strictly valid JSON:
       "content": "- Onset and duration\\n- Progression\\n- Reason for admission"
     },
     {
+      "id": "emergency",
+      "title": "Emergency evaluation",
+      "content": "- ER note: …\\n- MLC No: …\\n- Consciousness: …\\n- GCS: …\\n- Pupils: …\\n- Vitals on arrival: …\\n- Investigations in ER: …\\n- Medicines given in ER: …"
+    },
+    {
       "id": "course",
       "title": "Course in hospital",
       "content": "- Day 1: …\\n- Treatment response\\n- Recovery milestones"
@@ -786,28 +1251,67 @@ Return strictly valid JSON:
   "counselling": ""
 }`;
 
-    const completion = await aiCompletionWithFallback(
-      [{ role: "user", content: prompt }],
-      {
-        geminiModel: PARSE_NOTE_MODEL,
-        openAiModel: OPENAI_MODEL,
-        timeoutMs: Math.min(PARSE_NOTE_TIMEOUT_MS, 45000),
-        maxTokens: 4096,
-        responseJson: true,
-      },
-    );
-
-    const rawContent =
+    const messages = [{ role: "user", content: prompt }];
+    const aiOptions = {
+      geminiModel: PARSE_NOTE_MODEL,
+      openAiModel: OPENAI_MODEL,
+      timeoutMs: Math.min(PARSE_NOTE_TIMEOUT_MS, 45000),
+      maxTokens: 4096,
+      responseJson: true,
+    };
+    const completionText = (completion) =>
       completion?.data?.choices?.[0]?.message?.content ||
       completion?.choices?.[0]?.message?.content ||
       completion?.content ||
       "";
+    const parseCompletion = (completion) => {
+      const rawContent = completionText(completion);
+      if (!rawContent) {
+        throw new Error("Empty response received from AI model");
+      }
+      return parseFollowUpDeltaJson(rawContent);
+    };
 
-    if (!rawContent) {
-      throw new Error("Empty response received from AI model");
+    let parsed;
+    try {
+      parsed = parseCompletion(
+        await aiCompletionWithFallback(messages, aiOptions),
+      );
+    } catch (firstError) {
+      // Gemini can answer with unusable JSON without throwing. The shared
+      // helper already switches when Gemini itself errors. This second call
+      // runs only when that result still cannot be used, and only then is an
+      // error returned to the doctor.
+      const bothProvidersFailed = Boolean(
+        firstError?.details?.gemini && firstError?.details?.openai,
+      );
+      if (bothProvidersFailed) throw firstError;
+      console.warn(
+        "[synthesize-case] first model output unusable, trying backup model:",
+        firstError?.message || firstError,
+      );
+      try {
+        parsed = parseCompletion(
+          await callOpenAiFallback(messages, {
+            model: OPENAI_MODEL,
+            timeoutMs: aiOptions.timeoutMs,
+            maxTokens: aiOptions.maxTokens,
+            responseJson: true,
+          }),
+        );
+      } catch (backupError) {
+        console.error(
+          "[synthesize-case] backup model also failed:",
+          backupError?.message || backupError,
+        );
+        throw backupError;
+      }
     }
-
-    const parsed = parseFollowUpDeltaJson(rawContent);
+    if (Array.isArray(parsed?.summarySections)) {
+      parsed.summarySections = parsed.summarySections.filter(
+        (section) => !isEmptyGeneratedSection(section?.content),
+      );
+    }
     return res.json(parsed);
   } catch (err) {
     console.error("Error in /synthesize-case:", err);
