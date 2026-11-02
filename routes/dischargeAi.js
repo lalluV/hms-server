@@ -961,7 +961,11 @@ function isEmptyGeneratedSection(content) {
  */
 router.post("/synthesize-case", async (req, res) => {
   try {
-    const { patient = {}, diagnosticsReceipts = [] } = req.body || {};
+    const {
+      patient = {},
+      diagnosticsReceipts = [],
+      outsideReports = [],
+    } = req.body || {};
     const umr = patient?.UMRNo || patient?.id;
 
     // 1. Gather inpatient stay notes
@@ -1164,6 +1168,11 @@ router.post("/synthesize-case", async (req, res) => {
       });
     });
 
+    const outsideReportLines = (Array.isArray(outsideReports) ? outsideReports : [])
+      .map((row) => String(row || "").trim())
+      .filter(Boolean)
+      .slice(0, 40);
+
     const prompt = `You are a chief clinical scribe at an Indian hospital.
 Analyze the following inpatient hospitalization record for ${patient.name || "Patient"}, ${patient.age || ""} y/o ${patient.gender || ""}.
 Admitted on: ${patient.admissionDate || "N/A"}.
@@ -1182,6 +1191,10 @@ ${nurseNotes || "No notes"}
 ${labHighlights.slice(0, 20).join("\n") || "No abnormal labs"}
 - Radiology & Imaging Studies:
 ${radiologyHighlights.join("\n") || "No imaging studies"}
+- Outside reports the patient brought (already read from the PDFs; not billed here):
+${outsideReportLines.join("\n") || "None"}
+
+Use a recorded outside-report fact in Course in hospital when it changes the clinical picture. Do not invent a result that is not listed. Do not add an "Outside reports" heading; the document prints those tables separately.
 
 TASK:
 Generate an intelligent discharge summary payload in valid JSON.
