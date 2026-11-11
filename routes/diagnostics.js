@@ -1,4 +1,5 @@
 const express = require("express");
+const { REPORT_DEPT_REGEX } = require("../utils/reportDepartments");
 const mongoose = require("mongoose");
 const router = express.Router();
 const MasterDiagnostic = require("../models/MasterDiagnostic");
@@ -41,14 +42,14 @@ async function findHospitalDiagnosticsByText(
     },
   ];
   if (deptScope === "radiology") {
-    clauses.push({ deptname: { $regex: /^radiology$/i } });
+    clauses.push({ deptname: { $regex: REPORT_DEPT_REGEX } });
   } else if (deptScope === "lab") {
     clauses.push({
       $or: [
         { deptname: { $exists: false } },
         { deptname: null },
         { deptname: "" },
-        { deptname: { $not: /^radiology$/i } },
+        { deptname: { $not: REPORT_DEPT_REGEX } },
       ],
     });
   }
@@ -143,7 +144,7 @@ router.get("/", async (req, res) => {
     } else {
       const searchQuery = { hospitalId: req.hospitalId };
       if (deptScope === "radiology") {
-        searchQuery.deptname = { $regex: /^radiology$/i };
+        searchQuery.deptname = { $regex: REPORT_DEPT_REGEX };
       } else if (deptScope === "lab") {
         searchQuery.$and = [
           {
@@ -151,7 +152,7 @@ router.get("/", async (req, res) => {
               { deptname: { $exists: false } },
               { deptname: null },
               { deptname: "" },
-              { deptname: { $not: /^radiology$/i } },
+              { deptname: { $not: REPORT_DEPT_REGEX } },
             ],
           },
         ];
@@ -276,7 +277,7 @@ router.post("/from-master/:masterId", async (req, res) => {
       return { parameterId: hospitalParam._id, order };
     };
 
-    const radiologyStudy = /^radiology$/i.test(
+    const radiologyStudy = REPORT_DEPT_REGEX.test(
       String(req.body.deptname || masterDiagnostic.deptname || "").trim(),
     );
 

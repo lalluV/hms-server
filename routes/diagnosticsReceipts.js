@@ -1,4 +1,5 @@
 const express = require("express");
+const { REPORT_DEPT_REGEX } = require("../utils/reportDepartments");
 const router = express.Router();
 const mongoose = require("mongoose");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
@@ -70,7 +71,7 @@ function hasResultValue(value) {
 }
 
 function isRadiologyItem(item) {
-  return /^radiology$/i.test(String(item?.deptname || "").trim());
+  return REPORT_DEPT_REGEX.test(String(item?.deptname || "").trim());
 }
 
 function sanitizeReportHtml(raw) {
@@ -454,7 +455,7 @@ router.get("/", async (req, res) => {
 
     if (deptScope === "radiology") {
       andConditions.push({
-        items: { $elemMatch: { deptname: { $regex: /^radiology$/i } } },
+        items: { $elemMatch: { deptname: { $regex: REPORT_DEPT_REGEX } } },
       });
     } else if (deptScope === "lab") {
       andConditions.push({
@@ -464,7 +465,7 @@ router.get("/", async (req, res) => {
               { deptname: { $exists: false } },
               { deptname: null },
               { deptname: "" },
-              { deptname: { $not: /^radiology$/i } },
+              { deptname: { $not: REPORT_DEPT_REGEX } },
             ],
           },
         },

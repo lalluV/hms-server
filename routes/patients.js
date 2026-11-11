@@ -801,6 +801,60 @@ router.get("/phone/:phoneNumber", async (req, res) => {
   }
 });
 
+// Outside / old reports filed on the patient, tagged by department
+router.get("/:id/outside-reports", async (req, res) => {
+  try {
+    const Patient = req.tenantDb.model("Patient");
+    const patient = await findPatientByIdOrUMR(Patient, req.params.id, req.hospitalId);
+    if (!patient) return res.status(404).json({ message: "Patient not found" });
+    res.json({ outsideReports: patient.outsideReports || [] });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+router.post("/:id/outside-reports", async (req, res) => {
+  try {
+    const Patient = req.tenantDb.model("Patient");
+    const patient = await findPatientByIdOrUMR(Patient, req.params.id, req.hospitalId);
+    if (!patient) return res.status(404).json({ message: "Patient not found" });
+    const { url, name, department, reportDate, notes, uploadedBy } = req.body || {};
+    if (!url) return res.status(400).json({ message: "File url is required" });
+    const entry = {
+      id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: String(name || "Outside report"),
+      url: String(url),
+      department: String(department || "Other"),
+      reportDate: String(reportDate || ""),
+      notes: String(notes || ""),
+      uploadedBy: String(uploadedBy || ""),
+      uploadedAt: new Date().toISOString(),
+    };
+    await Patient.updateOne(
+      { _id: patient._id },
+      { $push: { outsideReports: entry } },
+    );
+    res.status(201).json({ outsideReport: entry });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+router.delete("/:id/outside-reports/:reportId", async (req, res) => {
+  try {
+    const Patient = req.tenantDb.model("Patient");
+    const patient = await findPatientByIdOrUMR(Patient, req.params.id, req.hospitalId);
+    if (!patient) return res.status(404).json({ message: "Patient not found" });
+    await Patient.updateOne(
+      { _id: patient._id },
+      { $pull: { outsideReports: { id: req.params.reportId } } },
+    );
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 // Get patient by ID
 router.get("/:id", async (req, res) => {
   try {

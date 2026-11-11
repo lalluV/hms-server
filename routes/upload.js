@@ -422,11 +422,16 @@ router.post("/outside-report", upload.single("file"), async (req, res) => {
       req.headers["x-hospital-id"] ||
       "reports";
     const admissionId = String(req.body?.admissionId || "unassigned");
+    const rawExt = String(req.file.originalname || "")
+      .split(".")
+      .pop()
+      .toLowerCase();
     const ext =
-      req.file.mimetype === "application/pdf" ||
-      String(req.file.originalname || "").toLowerCase().endsWith(".pdf")
+      req.file.mimetype === "application/pdf" || rawExt === "pdf"
         ? "pdf"
-        : "bin";
+        : ["jpg", "jpeg", "png", "webp"].includes(rawExt)
+          ? rawExt
+          : "bin";
     const fileName = `${hospitalKey}/outside-reports/${admissionId}/${uuidv4()}.${ext}`;
     await s3Client.send(
       new PutObjectCommand({

@@ -1,4 +1,5 @@
 const { MeiliSearch } = require("meilisearch");
+const { isReportDeptName } = require("./reportDepartments");
 
 // Import master models
 const MasterMedicine = require("../models/MasterMedicine");
@@ -946,7 +947,7 @@ function toHospitalDiagnosticSearchDoc(diagnostic) {
     subdeptname: diagnostic.subdeptname || "",
     type: diagnostic.type || "",
     active: diagnostic.active !== false,
-    deptScope: deptname.toLowerCase() === "radiology" ? "radiology" : "lab",
+    deptScope: isReportDeptName(deptname) ? "radiology" : "lab",
   };
 }
 

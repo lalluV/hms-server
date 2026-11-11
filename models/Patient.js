@@ -58,6 +58,20 @@ const patientSchema = new mongoose.Schema(
       familyHistory: { type: String },
     },
 
+    /** Outside / old reports filed by department (Lab, Radiology, ...). Not billed. */
+    outsideReports: [
+      {
+        id: { type: String },
+        name: { type: String },
+        url: { type: String },
+        department: { type: String },
+        reportDate: { type: String },
+        notes: { type: String },
+        uploadedBy: { type: String },
+        uploadedAt: { type: String },
+      },
+    ],
+
     // Registration & Audit
     registered_by: { type: String },
     registration_date: { type: String },
