@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const pharmacyReceiptSchema = new mongoose.Schema(
   {
@@ -49,5 +50,8 @@ const pharmacyReceiptSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Optional branch (location); records without one belong to the main branch.
+pharmacyReceiptSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("PharmacyReceipt", pharmacyReceiptSchema);

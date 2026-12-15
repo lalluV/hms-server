@@ -74,6 +74,7 @@ const hospitalSchema = new mongoose.Schema(
         ],
         scheduledTime: { type: String, default: "21:00" }, // 24-hr format HH:mm
         lastSentDate: { type: String }, // YYYY-MM-DD
+        claimedDate: { type: String }, // YYYY-MM-DD, atomic send lock across instances
         lastSentAt: { type: Date },
       },
     },

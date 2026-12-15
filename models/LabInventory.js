@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const labInventorySchema = new mongoose.Schema(
   {
@@ -33,5 +34,8 @@ const labInventorySchema = new mongoose.Schema(
 // Compound index for faster queries
 labInventorySchema.index({ hospitalId: 1, labItemId: 1 });
 labInventorySchema.index({ hospitalId: 1, active: 1 });
+
+// Optional branch (location); records without one belong to the main branch.
+labInventorySchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("LabInventory", labInventorySchema);

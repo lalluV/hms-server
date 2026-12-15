@@ -223,8 +223,42 @@ function formatDailyDigestCompactSummary(_hospitalName, digest) {
   return lines.join("\n");
 }
 
+/**
+ * Ordered body variables for the "daily_digest_detailed" Meta template.
+ * Order must match the template text exactly ({{1}} … {{19}}).
+ */
+function buildDailyDigestTemplateParams(hospitalName, digest) {
+  const { formattedDate, dayOfWeek, streams, activity, financials } = digest;
+  const stream = (id) =>
+    formatCurrency(streams.find((s) => s.id === id)?.amount || 0);
+  const count = (value) => String(Number(value) || 0);
+
+  return [
+    hospitalName || "Hospital",
+    `${dayOfWeek}, ${formattedDate}`,
+    formatCurrency(financials.grossCollections),
+    stream("consultation"),
+    stream("lab"),
+    stream("procedures"),
+    stream("services"),
+    stream("pharmacy"),
+    stream("ward"),
+    formatCurrency(financials.expenses),
+    formatCurrency(financials.netCollections),
+    count(activity.appointments),
+    count(activity.consultations),
+    count(activity.labBills),
+    count(activity.pharmacyBills),
+    count(activity.admissions),
+    count(activity.discharges),
+    count(activity.inpatients),
+    count(activity.registrations),
+  ];
+}
+
 module.exports = {
   formatCurrency,
+  buildDailyDigestTemplateParams,
   computeHospitalDailyDigest,
   formatDailyDigestWhatsAppMessage,
   formatDailyDigestCompactSummary,

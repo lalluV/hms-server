@@ -2,6 +2,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 const { admitPatient, updateEraChart } = require("../utils/admitPatient");
 const { claimBed, releaseBed } = require("../utils/bedAllocation");
 const { localYmd, localHm } = require("../utils/localDate");
@@ -192,6 +193,7 @@ router.get("/", async (req, res) => {
 
     const hospitalObjectId = asObjectId(req.hospitalId);
     const andConditions = [{ hospitalId: hospitalObjectId }];
+    if (hasBranch(req)) andConditions.push(branchFilter(req));
 
     const statusCondition = await buildStatusAdmissionCondition(
       status,
@@ -410,6 +412,7 @@ router.get("/ward-patient-counts", async (req, res) => {
     const hospitalObjectId = asObjectId(req.hospitalId);
 
     const andConditions = [{ hospitalId: hospitalObjectId }];
+    if (hasBranch(req)) andConditions.push(branchFilter(req));
     const statusCondition = await buildStatusAdmissionCondition(
       status,
       hospitalObjectId,
@@ -463,10 +466,12 @@ router.get("/ward-patient-counts", async (req, res) => {
         }));
     }
 
-    const wards = await Ward.find({
-      hospitalId: hospitalObjectId,
-      status: { $ne: "inactive" },
-    })
+    const wards = await Ward.find(
+      applyBranchFilter(req, {
+        hospitalId: hospitalObjectId,
+        status: { $ne: "inactive" },
+      }),
+    )
       .select("wardId wardName")
       .lean();
 
@@ -493,10 +498,12 @@ router.get("/ward-patient-counts", async (req, res) => {
 router.get("/active", async (req, res) => {
   try {
     const IPAdmission = req.tenantDb.model("IPAdmission");
-    const admissions = await IPAdmission.find({
-      hospitalId: req.hospitalId,
-      patient_status: "Admitted",
-    })
+    const admissions = await IPAdmission.find(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        patient_status: "Admitted",
+      }),
+    )
       .sort({ admissionDate: -1, createdAt: -1 })
       .lean();
 

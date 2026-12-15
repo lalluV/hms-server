@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 const { rejectClinicalBilling } = require("../utils/clinicalMode");
 
@@ -25,6 +26,8 @@ router.get("/", async (req, res) => {
 
     // Build query
     const query = { hospitalId: req.hospitalId };
+    // Patient-centric lookups stay hospital-wide; location lists follow the branch.
+    if (!patientId) applyBranchFilter(req, query);
 
     // Filter by type (supports single type or comma-separated multiple types)
     if (type) {
@@ -175,10 +178,12 @@ router.delete("/:id", async (req, res) => {
 router.get("/type/:type", async (req, res) => {
   try {
     const PharmacyReceipt = req.tenantDb.model("PharmacyReceipt");
-    const receipts = await PharmacyReceipt.find({
-      type: req.params.type,
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await PharmacyReceipt.find(
+      applyBranchFilter(req, {
+        type: req.params.type,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(receipts);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -204,13 +209,15 @@ router.get("/date-range", async (req, res) => {
   try {
     const PharmacyReceipt = req.tenantDb.model("PharmacyReceipt");
     const { startDate, endDate } = req.query;
-    const receipts = await PharmacyReceipt.find({
-      createdAt: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
-      },
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await PharmacyReceipt.find(
+      applyBranchFilter(req, {
+        createdAt: {
+          $gte: new Date(startDate),
+          $lte: new Date(endDate),
+        },
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(receipts);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -221,10 +228,12 @@ router.get("/date-range", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const PharmacyReceipt = req.tenantDb.model("PharmacyReceipt");
-    const receipts = await PharmacyReceipt.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await PharmacyReceipt.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(receipts);
   } catch (error) {
     res.status(500).json({ message: error.message });

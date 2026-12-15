@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const expenseSchema = new mongoose.Schema(
   {
@@ -22,5 +23,8 @@ const expenseSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Optional branch (location); records without one belong to the main branch.
+expenseSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Expense", expenseSchema);

@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const MasterLabItem = require("../models/MasterLabItem");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "lab" });
 
@@ -14,7 +15,9 @@ router.get("/", async (req, res) => {
 
     // If no pagination/search params, preserve legacy behaviour (return all items as array)
     if (!search && !page && !limit) {
-      const items = await LabInventory.find({ hospitalId: req.hospitalId });
+      const items = await LabInventory.find(
+        applyBranchFilter(req, { hospitalId: req.hospitalId }),
+      );
       return res.json(items);
     }
 
@@ -25,7 +28,7 @@ router.get("/", async (req, res) => {
     const actualLimit = parseInt(limit || defaultLimit, 10);
 
     // Build search query
-    let searchQuery = { hospitalId: req.hospitalId };
+    let searchQuery = applyBranchFilter(req, { hospitalId: req.hospitalId });
     if (search) {
       const regex = { $regex: search, $options: "i" };
       searchQuery.$or = [
@@ -114,10 +117,13 @@ router.post("/from-master/:masterId", async (req, res) => {
     }
 
     // Check if hospital already has this item
-    const existing = await LabInventory.findOne({
-      hospitalId: req.hospitalId,
-      labItemId: masterLabItem._id,
-    });
+    // Stock is kept per branch: the same master item may exist once per branch.
+    const existing = await LabInventory.findOne(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        labItemId: masterLabItem._id,
+      }),
+    );
 
     if (existing) {
       return res.status(400).json({
@@ -264,10 +270,12 @@ router.delete("/:id", async (req, res) => {
 router.get("/category/:category", async (req, res) => {
   try {
     const LabInventory = req.tenantDb.model("LabInventory");
-    const items = await LabInventory.find({
-      category: req.params.category,
-      hospitalId: req.hospitalId,
-    });
+    const items = await LabInventory.find(
+      applyBranchFilter(req, {
+        category: req.params.category,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(items);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -278,10 +286,12 @@ router.get("/category/:category", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const LabInventory = req.tenantDb.model("LabInventory");
-    const items = await LabInventory.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-    });
+    const items = await LabInventory.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(items);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -292,10 +302,12 @@ router.get("/status/:status", async (req, res) => {
 router.get("/stock/low", async (req, res) => {
   try {
     const LabInventory = req.tenantDb.model("LabInventory");
-    const items = await LabInventory.find({
-      stock: { $lt: 10 },
-      hospitalId: req.hospitalId,
-    });
+    const items = await LabInventory.find(
+      applyBranchFilter(req, {
+        stock: { $lt: 10 },
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(items);
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -48,6 +48,18 @@ const ALL_PERMISSIONS = [
   "staff.password.reset",
   "self.password.change",
   "self.profile.update",
+  "branches.read",
+  "branches.create",
+  "branches.update",
+  "branches.delete",
+  "activity.read",
+];
+
+const BRANCH_ADMIN_PERMISSIONS = [
+  "branches.read",
+  "branches.create",
+  "branches.update",
+  "branches.delete",
 ];
 
 const ROLE_PERMISSIONS = {
@@ -59,6 +71,8 @@ const ROLE_PERMISSIONS = {
     "staff.password.reset",
     "self.password.change",
     "self.profile.update",
+    "activity.read",
+    ...BRANCH_ADMIN_PERMISSIONS,
   ]),
   Doctor: new Set(["staff.read", "self.password.change", "self.profile.update"]),
   Nurse: new Set(["staff.read", "self.password.change", "self.profile.update"]),

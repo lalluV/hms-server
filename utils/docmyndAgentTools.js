@@ -1,5 +1,5 @@
 /**
- * Role-gated tools for the Healeka AI agent (deep reads + field-gated writes).
+ * Role-gated tools for the DocMynd AI agent (deep reads + field-gated writes).
  * Tools not listed for a role are omitted from the OpenAI tools list.
  */
 
@@ -13,7 +13,7 @@ const {
   ACTION_ROLE_ACCESS,
   ACTION_TOOL_DEFINITIONS,
   ACTION_HANDLERS,
-} = require("./healekaAgentActions");
+} = require("./docmyndAgentActions");
 
 const MAX_ROWS = 40;
 const PATIENT_LIMIT = 25;
@@ -431,7 +431,7 @@ const TOOL_DEFINITIONS = [
     function: {
       name: "explain_hms_howto",
       description:
-        "Explain how to use Healeka HMS for a topic (appointments, pharmacy sale, lab, IPD, etc.). Role-aware product help.",
+        "Explain how to use DocMynd HMS for a topic (appointments, pharmacy sale, lab, IPD, etc.). Role-aware product help.",
       parameters: {
         type: "object",
         properties: {
@@ -1247,7 +1247,7 @@ function explain_hms_howto(ctx, args) {
     ipd: "IPD: Admit from patient profile (set ward/bed). Doctors use Patient Records / IPD screens; Nurses use Nurse IPD panels when entitled. Discharge via patient Discharge flow.",
     opd: "OPD: Register patient as OP, create appointment or walk-in consultation. Doctors open Consultations / Prescription from the Doctor app.",
     prescription:
-      "Doctors/Nurses: use Healeka AI chat to write or update a visit Rx in plain language (add/stop meds, labs, notes) — Confirm before save. Or open Consultation → Prescription screen / AI Write. Today's visit is reused automatically; say 'new visit' only if you need a separate prescription. Share via WhatsApp/public link when available.",
+      "Doctors/Nurses: use DocMynd AI chat to write or update a visit Rx in plain language (add/stop meds, labs, notes) — Confirm before save. Or open Consultation → Prescription screen / AI Write. Today's visit is reused automatically; say 'new visit' only if you need a separate prescription. Share via WhatsApp/public link when available.",
     expenses:
       "Accountant/Admin: Expenses module to log categories and amounts. Tax reports under Tax / Accounts for GST summaries.",
     staff:
@@ -1510,7 +1510,7 @@ async function executeTool(toolName, args, ctx) {
   try {
     return await handler(ctx, args || {});
   } catch (err) {
-    console.error(`[HealekaAgent] tool ${toolName} error:`, err.message);
+    console.error(`[DocMyndAgent] tool ${toolName} error:`, err.message);
     return { error: `Tool failed: ${err.message}` };
   }
 }

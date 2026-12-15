@@ -1,8 +1,9 @@
 const express = require("express");
 const mongoose = require("mongoose");
+const { resolveAdmissionId } = require("../utils/summaryAdmission");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { getTenantConnection } = require("../utils/tenantDb");
+const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
 const Hospital = require("../models/Hospital");
 const {
   createDischargeSummaryToken,
@@ -12,6 +13,7 @@ const {
   sendDischargeSummaryWhatsApp,
   mapWhatsAppHttpError,
 } = require("../utils/whatsappCloud");
+const { buildPublicViewUrl } = require("../utils/publicLinks");
 
 const DISCHARGE_FIELDS = [
   "patientId",
@@ -33,6 +35,7 @@ const DISCHARGE_FIELDS = [
   "summarySections",
   "documentSections",
   "sectionOverrides",
+  "autofillMemory",
   "dischargeMedications",
   "repeatLabs",
   "procedures",
@@ -124,35 +127,6 @@ const ALLOWED_TRANSITIONS = {
   pending_approval: ["approved", "changes_requested", "draft"],
   approved: ["draft"],
 };
-
-/**
- * Pin a discharge summary to one admission. Uses the given id when it belongs
- * to this patient, otherwise the open stay, otherwise the most recent stay.
- * Returns null only when the patient has no admission at all.
- */
-async function resolveAdmissionId(
-  IPAdmission,
-  { umrNo, hospitalId, admissionId },
-) {
-  const base = { UMRNo: umrNo, ...(hospitalId ? { hospitalId } : {}) };
-  if (mongoose.Types.ObjectId.isValid(admissionId)) {
-    const own = await IPAdmission.exists({ ...base, _id: admissionId });
-    return own ? String(own._id) : undefined;
-  }
-  const open = await IPAdmission.findOne({
-    ...base,
-    patient_status: "Admitted",
-  })
-    .sort({ createdAt: -1 })
-    .select("_id")
-    .lean();
-  if (open) return String(open._id);
-  const latest = await IPAdmission.findOne(base)
-    .sort({ createdAt: -1 })
-    .select("_id")
-    .lean();
-  return latest ? String(latest._id) : null;
-}
 
 function getModels(req) {
   if (req.tenantDb) {
@@ -261,6 +235,7 @@ router.get("/public/:token", async (req, res) => {
         dischargeDate: draft.dischargeDate || "",
         dischargeTime: draft.dischargeTime || "",
         status: draft.dischargeSummaryStatus || "draft",
+        condition: draft.dischargeCondition || "",
         approvedBy,
       },
     });
@@ -675,8 +650,7 @@ router.post("/:umrNo/send-whatsapp", async (req, res) => {
       umrNo,
       admissionId,
     });
-    const cleanBase = String(viewBaseUrl).replace(/\/+$/, "");
-    const viewUrl = `${cleanBase}/view/discharge/${encodeURIComponent(token)}`;
+    const viewUrl = buildPublicViewUrl("discharge", token, viewBaseUrl);
 
     const result = await sendDischargeSummaryWhatsApp({
       phone: patient.phone,

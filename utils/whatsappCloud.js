@@ -25,9 +25,9 @@ const GRAPH_API_VERSION = process.env.WHATSAPP_API_VERSION || "v21.0";
 const TEMPLATE_CATALOG = {
   prescription_ready: {
     envKey: "WHATSAPP_TEMPLATE_PRESCRIPTION",
-    defaultName: "prescription_ready",
+    defaultName: "prescription_ready_go",
     /** Meta language for this template (prescription uses en_US; lab uses en) */
-    defaultLanguage: "en_US",
+    defaultLanguage: "en",
     /** body: patient, hospital, doctor */
     hasUrlButton: true,
   },
@@ -65,7 +65,7 @@ const TEMPLATE_CATALOG = {
   },
   lab_report_ready: {
     envKey: "WHATSAPP_TEMPLATE_LAB_REPORT_READY",
-    defaultName: "labr_report_ready",
+    defaultName: "lab_report_ready_go",
     /** Meta language for this template (prescription uses en_US; lab uses en) */
     defaultLanguage: "en",
     /** body: patient, hospital, testsSummary */
@@ -77,9 +77,16 @@ const TEMPLATE_CATALOG = {
     defaultLanguage: "en",
     hasUrlButton: false,
   },
+  /** 19 body vars: hospital, date, gross, 6 streams, expenses, net, 8 counts */
+  daily_digest_detailed: {
+    envKey: "WHATSAPP_TEMPLATE_DAILY_DIGEST_DETAILED",
+    defaultName: "daily_digest_detailed",
+    defaultLanguage: "en",
+    hasUrlButton: false,
+  },
   discharge_summary_ready: {
     envKey: "WHATSAPP_TEMPLATE_DISCHARGE_SUMMARY",
-    defaultName: "discharge_summary_ready",
+    defaultName: "discharge_summary_ready_go",
     defaultLanguage: "en",
     /** body: patient, hospital, doctor — URL button suffix is the public token */
     hasUrlButton: true,
@@ -472,7 +479,27 @@ async function sendDailyDigestWhatsApp({
   dateStr,
   summaryText,
   fullFormattedMessage,
+  detailedParams,
 }) {
+  // Detailed template: one variable per line, so the message arrives already
+  // laid out line by line (no follow-up text needed).
+  if (process.env.WHATSAPP_TEMPLATE_DAILY_DIGEST_DETAILED && detailedParams) {
+    try {
+      return await sendWhatsAppTemplate({
+        phone,
+        templateKey: "daily_digest_detailed",
+        bodyParams: detailedParams.map((value) =>
+          toWhatsAppTemplateParam(value),
+        ),
+      });
+    } catch (detailedErr) {
+      console.warn(
+        "Detailed daily digest template failed, falling back:",
+        detailedErr.message,
+      );
+    }
+  }
+
   const richMessage = fullFormattedMessage || summaryText;
   // Multi-line body for template {{3}} — one metric per line via U+2028
   const templateBody =

@@ -6,6 +6,7 @@ const {
   computeHospitalDailyDigest,
   formatDailyDigestWhatsAppMessage,
   formatDailyDigestCompactSummary,
+  buildDailyDigestTemplateParams,
 } = require("./dailyDigestService");
 const { sendDailyDigestWhatsApp } = require("../utils/whatsappCloud");
 
@@ -59,6 +60,7 @@ async function runDailyDigestForHospital(hospitalId, options = {}) {
         dateStr: digest.formattedDate,
         summaryText: compactSummary,
         fullFormattedMessage: fullMessage,
+        detailedParams: buildDailyDigestTemplateParams(hospital.name, digest),
       });
       results.push({
         phone: recipient.phone,
@@ -140,6 +142,15 @@ function startDigestScheduler() {
         const lastSentDate = h.settings?.dailyDigest?.lastSentDate;
 
         if (scheduledTime === currentHHmm && lastSentDate !== currentDateStr) {
+          // Atomically claim today's send so only one server instance sends it.
+          const claim = await Hospital.updateOne(
+            {
+              _id: h._id,
+              "settings.dailyDigest.claimedDate": { $ne: currentDateStr },
+            },
+            { $set: { "settings.dailyDigest.claimedDate": currentDateStr } },
+          );
+          if (!claim.modifiedCount) continue;
           console.log(
             `🚀 Triggering scheduled daily digest for ${h.name} (${h._id}) at ${currentHHmm}...`
           );

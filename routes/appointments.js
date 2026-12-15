@@ -1,4 +1,5 @@
 const express = require("express");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
@@ -70,6 +71,8 @@ router.get("/", async (req, res) => {
 
     // Build query
     const query = { hospitalId: req.hospitalId };
+    // Patient-centric lookups stay hospital-wide; location lists follow the branch.
+    if (!patientId) applyBranchFilter(req, query);
 
     // Filter by doctor ID
     if (doctorId) {
@@ -275,10 +278,12 @@ router.delete("/:id", async (req, res) => {
 router.get("/doctor/:doctorId", async (req, res) => {
   try {
     const Appointment = req.tenantDb.model("Appointment");
-    const appointments = await Appointment.find({
-      doctorId: req.params.doctorId,
-      hospitalId: req.hospitalId,
-    });
+    const appointments = await Appointment.find(
+      applyBranchFilter(req, {
+        doctorId: req.params.doctorId,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(appointments);
   } catch (error) {
     res.status(500).json({ message: error.message });

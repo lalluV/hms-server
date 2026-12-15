@@ -1,5 +1,5 @@
 /**
- * Short-lived pending / draft actions for Healeka AI (confirm-before-mutate).
+ * Short-lived pending / draft actions for DocMynd AI (confirm-before-mutate).
  * Keyed by hospitalId:userId. TTL 10 minutes.
  */
 

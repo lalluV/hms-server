@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const ipAdmissionSchema = new mongoose.Schema(
   {
@@ -176,5 +177,8 @@ ipAdmissionSchema.index(
     name: "one_open_admission_per_patient",
   },
 );
+
+// Optional branch (location); records without one belong to the main branch.
+ipAdmissionSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("IPAdmission", ipAdmissionSchema);

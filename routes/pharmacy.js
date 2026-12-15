@@ -4,6 +4,7 @@ const router = express.Router();
 const mongoose = require("mongoose");
 const MasterMedicine = require("../models/MasterMedicine");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "pharmacy" });
 const multer = require("multer");
@@ -72,10 +73,12 @@ router.get("/popular", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
 
-    const popularMedicines = await PharmacyInventory.find({
-      hospitalId: req.hospitalId,
-      active: true,
-    })
+    const popularMedicines = await PharmacyInventory.find(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        active: true,
+      }),
+    )
       .sort({ orderingNumber: -1 })
       .limit(5)
       .lean();
@@ -113,11 +116,13 @@ router.get("/by-medicine-ids", async (req, res) => {
 
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
     
-    const inventoryItems = await PharmacyInventory.find({
-      hospitalId: req.hospitalId,
-      medicineId: { $in: validIds },
-      active: true,
-    }).lean();
+    const inventoryItems = await PharmacyInventory.find(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        medicineId: { $in: validIds },
+        active: true,
+      }),
+    ).lean();
 
     const populatedItems = await populateMasterMedicine(inventoryItems);
     res.json(populatedItems);
@@ -145,6 +150,7 @@ router.get("/search", async (req, res) => {
     const searchQuery = {
       hospitalId: req.hospitalId,
       active: true,
+      ...branchFilter(req),
       $or: [
         { item_code: { $regex: q, $options: "i" } },
         { generic_name: { $regex: q, $options: "i" } },
@@ -189,10 +195,12 @@ router.get("/search", async (req, res) => {
 router.get("/", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    const items = await PharmacyInventory.find({
-      hospitalId: req.hospitalId,
-      active: true,
-    })
+    const items = await PharmacyInventory.find(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        active: true,
+      }),
+    )
       .sort({ orderingNumber: -1 })
       .lean();
     const populatedItems = await populateMasterMedicine(items);
@@ -262,10 +270,13 @@ router.post("/", async (req, res) => {
 
     // Check if inventory already exists for this medicine
     if (medicineId) {
-      const existing = await PharmacyInventory.findOne({
-        hospitalId: req.hospitalId,
-        medicineId: medicineId,
-      });
+      // Stock is kept per branch: the same medicine may exist once per branch.
+      const existing = await PharmacyInventory.findOne(
+        applyBranchFilter(req, {
+          hospitalId: req.hospitalId,
+          medicineId: medicineId,
+        }),
+      );
       if (existing) {
         return res.status(400).json({
           error: "Inventory already exists for this medicine",
@@ -274,10 +285,12 @@ router.post("/", async (req, res) => {
       }
     } else if (req.body.item_code) {
       // Also check by item_code if medicineId is not available
-      const existing = await PharmacyInventory.findOne({
-        hospitalId: req.hospitalId,
-        item_code: req.body.item_code,
-      });
+      const existing = await PharmacyInventory.findOne(
+        applyBranchFilter(req, {
+          hospitalId: req.hospitalId,
+          item_code: req.body.item_code,
+        }),
+      );
       if (existing) {
         return res.status(400).json({
           error: "Inventory already exists for this item_code",
@@ -392,11 +405,13 @@ router.delete("/:id", async (req, res) => {
 router.get("/category/:category", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    const items = await PharmacyInventory.find({
-      category: req.params.category,
-      hospitalId: req.hospitalId,
-      active: true,
-    }).lean();
+    const items = await PharmacyInventory.find(
+      applyBranchFilter(req, {
+        category: req.params.category,
+        hospitalId: req.hospitalId,
+        active: true,
+      }),
+    ).lean();
     const populatedItems = await populateMasterMedicine(items);
     res.json(populatedItems);
   } catch (error) {
@@ -408,11 +423,13 @@ router.get("/category/:category", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    const items = await PharmacyInventory.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-      active: true,
-    }).lean();
+    const items = await PharmacyInventory.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+        active: true,
+      }),
+    ).lean();
     const populatedItems = await populateMasterMedicine(items);
     res.json(populatedItems);
   } catch (error) {
@@ -427,6 +444,7 @@ router.get("/low-stock", async (req, res) => {
     const lowStockItems = await PharmacyInventory.find({
       hospitalId: req.hospitalId,
       active: true,
+      ...branchFilter(req),
       $expr: {
         $lt: [
           {
@@ -472,11 +490,18 @@ const storage = multer.diskStorage({
     cb(null, "uploads/");
   },
   filename: function (req, file, cb) {
-    cb(null, Date.now() + path.extname(file.originalname));
+    cb(null, `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   },
 });
 
-const upload = multer({ storage: storage });
+const upload = multer({
+  storage: storage,
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const ok = /^(image\/(jpeg|png|webp)|application\/pdf)$/i.test(file.mimetype);
+    cb(ok ? null : new Error("Unsupported file type"), ok);
+  },
+});
 
 // Process invoice image using DeepSeek API
 router.post("/process-invoice", upload.single("invoice"), async (req, res) => {
@@ -540,8 +565,12 @@ router.post("/process-invoice", upload.single("invoice"), async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Failed to process invoice",
-      error: error.message,
     });
+  } finally {
+    // Never keep uploaded invoices on local disk.
+    if (req.file?.path) {
+      require("fs").promises.unlink(req.file.path).catch(() => {});
+    }
   }
 });
 

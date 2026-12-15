@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "ipd" });
 
@@ -8,7 +9,9 @@ applyTenantEntitlements(router, { moduleKey: "ipd" });
 router.get("/", async (req, res) => {
   try {
     const Ward = req.tenantDb.model("Ward");
-    const wards = await Ward.find({ hospitalId: req.hospitalId }).sort({
+    const wards = await Ward.find(
+      applyBranchFilter(req, { hospitalId: req.hospitalId }),
+    ).sort({
       wardName: 1,
     });
     res.json(wards);
@@ -21,10 +24,12 @@ router.get("/", async (req, res) => {
 router.get("/type/:type", async (req, res) => {
   try {
     const Ward = req.tenantDb.model("Ward");
-    const wards = await Ward.find({
-      type: req.params.type,
-      hospitalId: req.hospitalId,
-    });
+    const wards = await Ward.find(
+      applyBranchFilter(req, {
+        type: req.params.type,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(wards);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -35,10 +40,12 @@ router.get("/type/:type", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const Ward = req.tenantDb.model("Ward");
-    const wards = await Ward.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-    });
+    const wards = await Ward.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(wards);
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -42,8 +42,10 @@ async function initializeMasterDatabase() {
     if (!masterConnection) {
       const masterUri = process.env.MONGO_URI_SHARED || process.env.MONGO_URI;
       masterConnection = await mongoose.connect(masterUri, {
-        useNewUrlParser: true,
-        useUnifiedTopology: true,
+        maxPoolSize: Number(process.env.MONGO_MASTER_POOL_SIZE || 20),
+        minPoolSize: 2,
+        serverSelectionTimeoutMS: 10000,
+        socketTimeoutMS: 45000,
       });
       console.log("✅ Master database connected");
     }
@@ -79,7 +81,7 @@ async function createTenantConnection(hospitalId) {
   );
 
   const connection = await mongoose.createConnection(tenantUri, {
-    maxPoolSize: 10,
+    maxPoolSize: Number(process.env.MONGO_TENANT_POOL_SIZE || 10),
     minPoolSize: 1, // Keep one socket warm so first requests after idle don't pay reconnect
     maxIdleTimeMS: 10 * 60 * 1000,
     socketTimeoutMS: 45000,
@@ -120,6 +122,11 @@ async function getTenantConnection(hospitalId) {
   try {
     if (!hospitalId) {
       throw new Error("Hospital ID is required for tenant connection");
+    }
+    hospitalId = String(hospitalId);
+    // Never derive a database name from unvalidated input.
+    if (!mongoose.Types.ObjectId.isValid(hospitalId)) {
+      throw new Error("Invalid hospital ID for tenant connection");
     }
 
     if (tenantConnections.has(hospitalId)) {
@@ -242,44 +249,58 @@ async function tenantDatabaseExists(hospitalId) {
  * All shared-tier hospitals use this single pool instead of per-tenant DBs.
  * @returns {Promise<mongoose.Connection>} Shared database connection
  */
+let sharedConnecting = null;
+
 async function getSharedConnection() {
   // Return existing healthy connection
   if (sharedConnection && sharedConnection.readyState === 1) {
     return sharedConnection;
   }
+  // Coalesce concurrent cold starts into a single pool.
+  if (sharedConnecting) {
+    return sharedConnecting;
+  }
 
-  const baseUri =
-    process.env.MONGO_URI_TENANT_BASE || "mongodb://localhost:27017";
-  const cleanBaseUri = baseUri.replace(/\/$/, "");
-  const sharedUri = `${cleanBaseUri}/hms_shared?authSource=admin`;
+  sharedConnecting = (async () => {
+    const baseUri =
+      process.env.MONGO_URI_TENANT_BASE || "mongodb://localhost:27017";
+    const cleanBaseUri = baseUri.replace(/\/$/, "");
+    const sharedUri = `${cleanBaseUri}/hms_shared?authSource=admin`;
 
-  console.log("📡 Creating shared multi-tenant connection to hms_shared");
+    console.log("📡 Creating shared multi-tenant connection to hms_shared");
 
-  sharedConnection = await mongoose.createConnection(sharedUri, {
-    maxPoolSize: 20, // shared pool serves many tenants
-    minPoolSize: 2,
-    socketTimeoutMS: 45000,
-    serverSelectionTimeoutMS: 5000,
-  });
+    const conn = await mongoose
+      .createConnection(sharedUri, {
+        maxPoolSize: Number(process.env.MONGO_SHARED_POOL_SIZE || 50),
+        minPoolSize: 2,
+        socketTimeoutMS: 45000,
+        serverSelectionTimeoutMS: 5000,
+      })
+      .asPromise();
 
-  sharedConnection.on("connected", () => {
+    conn.on("error", (err) => {
+      console.error("❌ Shared multi-tenant database error:", err.message);
+    });
+
+    conn.on("disconnected", () => {
+      console.warn("⚠️  Shared multi-tenant database disconnected: hms_shared");
+    });
+
+    // Register tenant models on shared connection
+    registerTenantModels(conn);
+    await dropLegacyGlobalUmrIndex(conn);
+
+    if (sharedConnection && sharedConnection !== conn) {
+      sharedConnection.close().catch(() => {});
+    }
+    sharedConnection = conn;
     console.log("✅ Shared multi-tenant database connected: hms_shared");
+    return conn;
+  })().finally(() => {
+    sharedConnecting = null;
   });
 
-  sharedConnection.on("error", (err) => {
-    console.error("❌ Shared multi-tenant database error:", err);
-  });
-
-  sharedConnection.on("disconnected", () => {
-    console.warn("⚠️  Shared multi-tenant database disconnected: hms_shared");
-    sharedConnection = null;
-  });
-
-  // Register tenant models on shared connection
-  registerTenantModels(sharedConnection);
-  await dropLegacyGlobalUmrIndex(sharedConnection);
-
-  return sharedConnection;
+  return sharedConnecting;
 }
 
 /**
@@ -290,34 +311,20 @@ function getMasterConnection() {
   return mongoose.connection;
 }
 
-// Graceful shutdown
-process.on("SIGINT", async () => {
-  console.log("🛑 Received SIGINT, closing database connections...");
+/**
+ * Close every database connection. Called by server.js during graceful shutdown.
+ */
+async function closeAllDatabases() {
+  clearInterval(evictionInterval);
   await closeAllTenantConnections();
   if (sharedConnection) {
-    await sharedConnection.close();
+    await sharedConnection.close().catch(() => {});
+    sharedConnection = null;
     console.log("✅ Shared multi-tenant connection closed");
   }
-  if (masterConnection) {
-    await mongoose.disconnect();
-    console.log("✅ Master database connection closed");
-  }
-  process.exit(0);
-});
-
-process.on("SIGTERM", async () => {
-  console.log("🛑 Received SIGTERM, closing database connections...");
-  await closeAllTenantConnections();
-  if (sharedConnection) {
-    await sharedConnection.close();
-    console.log("✅ Shared multi-tenant connection closed");
-  }
-  if (masterConnection) {
-    await mongoose.disconnect();
-    console.log("✅ Master database connection closed");
-  }
-  process.exit(0);
-});
+  await mongoose.disconnect().catch(() => {});
+  console.log("✅ Master database connection closed");
+}
 
 module.exports = {
   initializeMasterDatabase,
@@ -329,4 +336,5 @@ module.exports = {
   getConnectionStats,
   tenantDatabaseExists,
   getMasterConnection,
+  closeAllDatabases,
 };

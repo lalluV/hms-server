@@ -20,7 +20,7 @@ const {
   extractSubdomain,
   requireSubdomain,
 } = require("../middleware/subdomain");
-const { getTenantConnection } = require("../utils/tenantDb");
+const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
 const {
   buildPublicRegistrationKey,
   checkPublicOpRateLimit,

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const appointmentSchema = new mongoose.Schema(
   {
@@ -44,5 +45,8 @@ const appointmentSchema = new mongoose.Schema(
 
 appointmentSchema.index({ hospitalId: 1, appointmentDate: 1, status: 1 });
 appointmentSchema.index({ hospitalId: 1, slotDate: 1, status: 1 });
+
+// Optional branch (location); records without one belong to the main branch.
+appointmentSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Appointment", appointmentSchema);

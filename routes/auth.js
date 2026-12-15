@@ -1,11 +1,28 @@
 const express = require("express");
 const router = express.Router();
 const bcrypt = require("bcryptjs");
-const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const { signToken } = require("../utils/jwt");
 const Staff = require("../models/Staff");
 const Hospital = require("../models/Hospital");
 const auth = require("../middleware/auth");
 const { resolveTenantConnection } = require("../utils/tenantRouter");
+const { listBranchesForStaff } = require("../utils/branchScope");
+
+/** Branches the staff member can switch to; never fails the auth flow. */
+async function safeStaffBranches(conn, hospital, staff) {
+  try {
+    return await listBranchesForStaff(
+      conn,
+      String(hospital._id || hospital.id),
+      staff?.branchIds || [],
+      { address: hospital.address, phone: hospital.phone },
+    );
+  } catch (err) {
+    console.error("Branch lookup failed:", err.message);
+    return [];
+  }
+}
 const {
   toClientPayloadFromHospital,
 } = require("../services/entitlementsService");
@@ -24,11 +41,32 @@ const authLimiter = createRateLimiter({
   message: { message: "Too many authentication attempts. Please try again in 15 minutes." },
 });
 
+// Per-account limiter (IP-independent) to stop distributed password guessing.
+const accountLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: (req) =>
+    `acct:${req.hospitalCode || "-"}:${String(req.body?.userId || "").toLowerCase().slice(0, 100)}`,
+  message: { message: "Too many failed attempts for this account. Please try again in 15 minutes." },
+});
+
+const BCRYPT_ROUNDS = Number(process.env.BCRYPT_ROUNDS || 12);
+const MIN_PASSWORD_LENGTH = 8;
+// Equalises response time when the user does not exist (prevents user enumeration).
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+
+function isNonEmptyString(v, max = 200) {
+  return typeof v === "string" && v.trim().length > 0 && v.length <= max;
+}
+
 // @route   POST api/auth/register-hospital
 // @desc    Register a new hospital and SuperAdmin Staff user
 // @access  Public
 router.post("/register-hospital", authLimiter, async (req, res) => {
   try {
+    if (process.env.ALLOW_SELF_SERVE_SIGNUP !== "true") {
+      return res.status(403).json({ message: "Self-service registration is disabled" });
+    }
     const {
       // Hospital data
       hospitalName,
@@ -65,10 +103,26 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
       codeToUse = `${cleanSlug || "hospital"}-${Math.floor(1000 + Math.random() * 9000)}`;
     }
 
-    if (!adminUsername || !adminEmail || !adminPassword) {
+    if (
+      !isNonEmptyString(hospitalName) ||
+      !isNonEmptyString(adminUsername, 100) ||
+      !isNonEmptyString(adminEmail) ||
+      typeof adminPassword !== "string"
+    ) {
       return res
         .status(400)
         .json({ message: "Admin username, email, and password are required" });
+    }
+    if (adminPassword.length < MIN_PASSWORD_LENGTH || adminPassword.length > 128) {
+      return res.status(400).json({
+        message: `Password must be ${MIN_PASSWORD_LENGTH}-128 characters`,
+      });
+    }
+    if (hospitalCode !== undefined && typeof hospitalCode !== "string") {
+      return res.status(400).json({ message: "Invalid hospital code" });
+    }
+    if (staffUserId !== undefined && !isNonEmptyString(staffUserId, 100)) {
+      return res.status(400).json({ message: "Invalid staff user ID" });
     }
 
     // Normalize hospital code for subdomain use (lowercase, trimmed)
@@ -139,8 +193,7 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
     }
 
     // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(adminPassword, salt);
+    const hashedPassword = await bcrypt.hash(adminPassword, BCRYPT_ROUNDS);
 
     // Generate staff ID
     const staffId = `EMP${Date.now()}`;
@@ -191,12 +244,8 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
       },
     };
 
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: "24h" },
-      (err, token) => {
-        if (err) throw err;
+    {
+      const token = signToken(payload);
         res.status(201).json({
           token,
           user: {
@@ -218,11 +267,9 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
             type: staff.type,
           },
         });
-      },
-    );
+    }
   } catch (err) {
     console.error("Error registering hospital:", err.message);
-    console.error("Full error:", err);
     // Handle duplicate key errors with more specific messages
     if (err.code === 11000) {
       const duplicateField = Object.keys(err.keyPattern || {})[0];
@@ -234,70 +281,16 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
 
       return res.status(400).json({ message: `${fieldName} already exists` });
     }
-    res.status(500).json({ message: "Server error", error: err.message });
+    res.status(500).json({ message: "Server error" });
   }
 });
 
 // @route   POST api/auth/register
-// @desc    Register a staff member
-// @access  Public
-router.post("/register", authLimiter, async (req, res) => {
-  try {
-    const { userId, password, email, type, ...staffData } = req.body;
-
-    // Check if staff member with userId already exists
-    let staff = await Staff.findOne({ userId });
-    if (staff) {
-      return res.status(400).json({ message: "User already exists" });
-    }
-
-    // Hash password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    // Create new staff member with authentication fields
-    staff = new Staff({
-      ...staffData,
-      userId,
-      email,
-      password: hashedPassword,
-      type: type || "Staff", // Default type if not specified
-    });
-
-    // Save staff member
-    await staff.save();
-
-    // Create JWT token
-    const payload = {
-      user: {
-        id: staff._id,
-        userId: staff.userId,
-        type: staff.type,
-        hospitalId: staff.hospitalId,
-      },
-    };
-
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: "24h" },
-      (err, token) => {
-        if (err) throw err;
-        res.json({
-          token,
-          user: {
-            id: staff._id,
-            userId: staff.userId,
-            email: staff.email,
-            type: staff.type,
-          },
-        });
-      },
-    );
-  } catch (err) {
-    console.error(err.message);
-    res.status(500).send("Server error");
-  }
+// @desc    REMOVED. It let anyone create a staff account with any role and any
+//          hospitalId and returned a valid token. Staff are created by an
+//          authorised admin through POST /api/staff.
+router.post("/register", (req, res) => {
+  res.status(410).json({ message: "This endpoint has been removed. Ask your administrator to create your account." });
 });
 
 // @route   POST api/auth/login
@@ -305,12 +298,12 @@ router.post("/register", authLimiter, async (req, res) => {
 // @access  Public
 // @note    This route REQUIRES subdomain identification via Origin/Referer/Host headers
 // @note    Only subdomain-based authentication is supported (no query params or custom headers)
-router.post("/login", authLimiter, extractSubdomain, requireSubdomain, async (req, res) => {
+router.post("/login", authLimiter, extractSubdomain, requireSubdomain, accountLimiter, async (req, res) => {
   try {
-    const { userId, password } = req.body;
+    const { userId, password } = req.body || {};
 
-    // Validate required fields
-    if (!userId || !password) {
+    // Validate required fields (must be plain strings — blocks operator injection)
+    if (!isNonEmptyString(userId, 100) || typeof password !== "string" || !password || password.length > 256) {
       return res.status(400).json({
         message: "User ID and password are required",
       });
@@ -356,7 +349,6 @@ router.post("/login", authLimiter, extractSubdomain, requireSubdomain, async (re
       return res.status(503).json({
         message:
           "Unable to connect to tenant database. Please contact administrator.",
-        error: error.message,
       });
     }
 
@@ -372,46 +364,45 @@ router.post("/login", authLimiter, extractSubdomain, requireSubdomain, async (re
       );
       return res.status(500).json({
         message: "Error searching for user. Please try again.",
-        error: error.message,
       });
     }
 
-    // STEP 3: Validate staff exists
-    if (!staff) {
-      return res.status(400).json({
-        message: "Invalid credentials",
-      });
+    // STEP 3: In the shared database every hospital's staff live together,
+    // so the account MUST belong to the hospital of this subdomain. Without
+    // this check a user of hospital B could sign in to hospital A.
+    if (
+      staff &&
+      staff.hospitalId &&
+      String(staff.hospitalId) !== hospital._id.toString()
+    ) {
+      staff = null;
     }
 
-    // STEP 4: Validate staff is active
-    if (!staff.active) {
-      return res.status(403).json({
-        message: "Your account is inactive. Please contact administrator.",
-      });
-    }
-
-    // STEP 5: Validate password exists
-    if (!staff.password) {
-      return res.status(400).json({
-        message:
-          "Account not properly set up. Password not found. Please contact administrator.",
-      });
-    }
-
-    // STEP 6: Compare password
+    // STEP 4: Compare password (always run bcrypt so timing does not reveal
+    // whether the user exists)
     let isMatch = false;
     try {
-      isMatch = await bcrypt.compare(password, staff.password);
+      isMatch = await bcrypt.compare(
+        password,
+        staff && staff.password ? staff.password : DUMMY_HASH,
+      );
     } catch (error) {
-      console.error("Password comparison error:", error);
+      console.error("Password comparison error:", error.message);
       return res.status(500).json({
         message: "Error validating credentials. Please try again.",
       });
     }
 
-    if (!isMatch) {
+    if (!staff || !staff.password || !isMatch) {
       return res.status(400).json({
         message: "Invalid credentials",
+      });
+    }
+
+    // STEP 5: Validate staff is active (only revealed after a correct password)
+    if (!staff.active) {
+      return res.status(403).json({
+        message: "Your account is inactive. Please contact administrator.",
       });
     }
 
@@ -425,18 +416,10 @@ router.post("/login", authLimiter, extractSubdomain, requireSubdomain, async (re
       },
     };
 
-    jwt.sign(
-      payload,
-      process.env.JWT_SECRET,
-      { expiresIn: "24h" },
-      (err, token) => {
-        if (err) {
-          console.error("JWT signing error:", err);
-          return res.status(500).json({
-            message: "Error generating authentication token",
-          });
-        }
+    const branches = await safeStaffBranches(tenantConnection, hospital, staff);
 
+    {
+        const token = signToken(payload);
         res.json({
           token,
           user: {
@@ -448,19 +431,19 @@ router.post("/login", authLimiter, extractSubdomain, requireSubdomain, async (re
             hospitalId: hospital._id.toString(),
             hospitalName: hospital.name,
             hospitalCode: hospital.code,
+            branchIds: (staff.branchIds || []).map(String),
           },
           hospital: {
             id: hospital._id.toString(),
             name: hospital.name,
             code: hospital.code,
           },
+          branches,
           entitlements: toClientPayloadFromHospital(hospital),
         });
-      },
-    );
+    }
   } catch (err) {
     console.error("Login error:", err.message);
-    console.error("Full error:", err);
     res.status(500).json({
       message: "Server error during authentication",
       error: process.env.NODE_ENV === "development" ? err.message : undefined,
@@ -478,7 +461,7 @@ router.get("/tenant-info", extractSubdomain, async (req, res) => {
 
     // Fallback: If no hospital was identified from subdomain (e.g. accessed on bare localhost or IP),
     // look up the primary active hospital so local login displays real hospital info.
-    if (!hospital) {
+    if (!hospital && process.env.NODE_ENV !== "production") {
       hospital = await Hospital.findOne({ active: true }).sort({ createdAt: 1 });
       if (hospital) {
         hospitalCode = hospital.code;
@@ -541,8 +524,13 @@ router.get("/me", auth, async (req, res) => {
       ? toClientPayloadFromHospital(masterHospital)
       : null;
 
+    const branches = masterHospital
+      ? await safeStaffBranches(tenantConnection, masterHospital, staff)
+      : [];
+
     res.json({
       ...staff.toObject(),
+      branches,
       entitlements,
       hospitalName: masterHospital?.name || staff.hospitalName || "Hospital",
       hospital: masterHospital
@@ -675,6 +663,7 @@ router.put("/hospital-profile", auth, async (req, res) => {
     }
 
     await hospital.save();
+    require("../middleware/entitlements").invalidateHospitalCache(hospitalId);
 
     res.json(hospital.toObject());
   } catch (err) {
@@ -717,12 +706,20 @@ router.put("/change-password", auth, async (req, res) => {
       });
     }
 
-    const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword || String(newPassword).length < 6) {
+    const { currentPassword, newPassword } = req.body || {};
+    if (
+      typeof currentPassword !== "string" ||
+      !currentPassword ||
+      typeof newPassword !== "string" ||
+      newPassword.length < MIN_PASSWORD_LENGTH ||
+      newPassword.length > 128
+    ) {
       return res.status(400).json({
-        message:
-          "Current password and a new password of at least 6 characters are required",
+        message: `Current password and a new password of at least ${MIN_PASSWORD_LENGTH} characters are required`,
       });
+    }
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ message: "New password must be different from the current password" });
     }
 
     const hospitalId = req.user.hospitalId;
@@ -749,8 +746,7 @@ router.put("/change-password", auth, async (req, res) => {
       return res.status(400).json({ message: "Current password is incorrect" });
     }
 
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(newPassword, salt);
+    const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     await StaffModel.findByIdAndUpdate(req.user.id, {
       $set: { password: hashedPassword },
       $unset: { loginPassword: 1 },

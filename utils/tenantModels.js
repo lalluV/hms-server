@@ -152,6 +152,8 @@ const staffSchema = new mongoose.Schema(
     accountantId: { type: String },
     hrManagerId: { type: String },
     itSupportId: { type: String },
+    // Branches this staff member may work in. Empty / missing = all branches.
+    branchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],
     createdAt: { type: String },
     createdAtOriginal: { type: String },
     modifiedBy: [
@@ -282,10 +284,17 @@ function registerTenantModels(connection) {
   // Register Staff model
   if (!connection.models.Staff) {
     connection.model("Staff", staffSchema);
-  } else if (!connection.models.Staff.schema.paths.loginPassword) {
-    connection.models.Staff.schema.add({
-      loginPassword: { type: String, select: false },
-    });
+  } else {
+    if (!connection.models.Staff.schema.paths.loginPassword) {
+      connection.models.Staff.schema.add({
+        loginPassword: { type: String, select: false },
+      });
+    }
+    if (!connection.models.Staff.schema.paths.branchIds) {
+      connection.models.Staff.schema.add({
+        branchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],
+      });
+    }
   }
 
   // Register all other tenant models from their model files
@@ -329,6 +338,9 @@ function registerTenantModels(connection) {
     { name: "IPAdmission", path: "../models/IPAdmission" },
     { name: "DischargeSummary", path: "../models/DischargeSummary" },
     { name: "DischargeDraft", path: "../models/DischargeDraft" },
+    { name: "Branch", path: "../models/Branch" },
+    { name: "Certificate", path: "../models/Certificate" },
+    { name: "ActivityLog", path: "../models/ActivityLog" },
   ];
 
   // Register each model if not already registered
@@ -399,6 +411,8 @@ const TENANT_MODELS = [
   "IPAdmission",
   "DischargeSummary",
   "DischargeDraft",
+  "Branch",
+  "ActivityLog",
 ];
 
 /**

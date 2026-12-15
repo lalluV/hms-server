@@ -1,58 +1,42 @@
-const jwt = require("jsonwebtoken");
-const AdminUser = require("../models/AdminUser");
-require("dotenv").config();
+const mongoose = require("mongoose");
+const adminAuth = require("./adminAuth");
+const auth = require("./auth");
+const { verifyToken, readTokenFromRequest } = require("../utils/jwt");
 
 /**
- * Flexible authentication middleware that accepts both admin and regular user tokens
- * Useful for routes that can be accessed by both admins and regular users
+ * Accepts either a platform super-admin token or a staff token.
+ * Super admins act on a hospital they name via body/params/query.
  */
-module.exports = async function (req, res, next) {
-  // Get token from header
-  const token = req.header("x-auth-token");
-
-  // Check if no token
+module.exports = function flexibleAuth(req, res, next) {
+  const token = readTokenFromRequest(req);
   if (!token) {
     return res.status(401).json({ message: "No token, authorization denied" });
   }
 
+  let decoded;
   try {
-    // Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    // Check if it's an admin token
-    if (decoded.adminUser) {
-      // Admin token - verify admin exists
-      const admin = await AdminUser.findById(decoded.adminUser.id).select("-password");
-      if (!admin) {
-        return res.status(401).json({ message: "Admin user not found" });
-      }
-      
-      req.adminUser = decoded.adminUser;
-      req.isAdmin = true;
-      // For admin operations, hospitalId might come from request body
-      req.hospitalId = req.body?.hospitalId || req.params?.hospitalId;
-      
-      return next();
-    }
-
-    // Regular user token
-    if (decoded.user) {
-      req.user = decoded.user;
-      req.isAdmin = false;
-      
-      // Ensure hospitalId is available
-      if (decoded.user.hospitalId) {
-        req.hospitalId = decoded.user.hospitalId;
-      }
-      
-      return next();
-    }
-
-    // Token doesn't have expected structure
-    return res.status(401).json({ message: "Invalid token format" });
-  } catch (err) {
-    console.error("Auth error:", err);
-    res.status(401).json({ message: "Token is not valid" });
+    decoded = verifyToken(token);
+  } catch {
+    return res.status(401).json({ message: "Token is not valid" });
   }
-};
 
+  if (decoded && decoded.adminUser) {
+    return adminAuth(req, res, (err) => {
+      if (err) return next(err);
+      const target =
+        req.body?.hospitalId || req.params?.hospitalId || req.query?.hospitalId;
+      if (target && !mongoose.Types.ObjectId.isValid(String(target))) {
+        return res.status(400).json({ message: "Invalid hospitalId" });
+      }
+      req.hospitalId = target ? String(target) : undefined;
+      return next();
+    });
+  }
+
+  if (decoded && decoded.user) {
+    req.isAdmin = false;
+    return auth(req, res, next);
+  }
+
+  return res.status(401).json({ message: "Invalid token format" });
+};

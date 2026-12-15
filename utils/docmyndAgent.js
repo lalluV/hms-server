@@ -1,24 +1,24 @@
 /**
- * Healeka AI agent — OpenAI tool-calling loop with deep reads + confirm-gated writes.
+ * DocMynd AI agent — OpenAI tool-calling loop with deep reads + confirm-gated writes.
  */
 
 const axios = require("axios");
-const { getToolsForRole, executeTool } = require("./healekaAgentTools");
+const { getToolsForRole, executeTool } = require("./docmyndAgentTools");
 const {
   getByActionId,
   clearDraft,
   toClientPending,
   getDraft,
-} = require("./healekaAgentPending");
+} = require("./docmyndAgentPending");
 const {
   executeReadyAction,
   actorId,
-} = require("./healekaAgentActions");
-const { buildGapComposeDraft } = require("./healekaPrescriptionHelpers");
+} = require("./docmyndAgentActions");
+const { buildGapComposeDraft } = require("./docmyndPrescriptionHelpers");
 
 const OPENAI_API_BASE_URL = "https://api.openai.com/v1";
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
-const OPENAI_MODEL = process.env.HEALEKA_OPENAI_MODEL || "gpt-6-luna";
+const OPENAI_MODEL = process.env.DOCMYND_OPENAI_MODEL || "gpt-6-luna";
 const MAX_TOOL_ITERATIONS = 8;
 const MAX_HISTORY_MESSAGES = 24;
 
@@ -76,7 +76,7 @@ function buildSystemPrompt({ userName, role, hospitalId, pageContext }) {
     : "Page context not provided.";
   const firstName = (userName || "there").split(/\s+/)[0];
 
-  return `You are Healeka AI — a sharp hospital assistant in Healeka HMS (Indian hospitals). Talk like a helpful clinical coworker: short, clear, natural.
+  return `You are DocMynd AI — a sharp hospital assistant in DocMynd HMS (Indian hospitals). Talk like a helpful clinical coworker: short, clear, natural.
 
 WHO YOU'RE HELPING
 - Name: ${userName || "Staff"} (use "${firstName}" sparingly)
@@ -421,7 +421,7 @@ async function runConfirmOrCancel({
 /**
  * @param {object} params
  */
-async function runHealekaAgent({
+async function runDocMyndAgent({
   tenantDb,
   hospitalId,
   user,
@@ -441,7 +441,7 @@ async function runHealekaAgent({
   const userKey = `${hospitalId}:${user?.id || user?.userId || "anon"}`;
   if (!checkRateLimit(userKey)) {
     const err = new Error(
-      "Too many Healeka AI requests. Please wait a few minutes and try again.",
+      "Too many DocMynd AI requests. Please wait a few minutes and try again.",
     );
     err.status = 429;
     throw err;
@@ -530,7 +530,7 @@ async function runHealekaAgent({
       response = await openaiApi.post("/chat/completions", payload);
     } catch (error) {
       console.error(
-        "[HealekaAgent] OpenAI error:",
+        "[DocMyndAgent] OpenAI error:",
         error.response?.data || error.message,
       );
       const err = new Error("Failed to contact OpenAI API");
@@ -584,7 +584,7 @@ async function runHealekaAgent({
 
       toolsUsed.push(name);
       console.log(
-        `[HealekaAgent] hospital=${hospitalId} role=${role} tool=${name}`,
+        `[DocMyndAgent] hospital=${hospitalId} role=${role} tool=${name}`,
       );
 
       const result = await executeTool(name, args, ctx);
@@ -651,6 +651,6 @@ async function runHealekaAgent({
 }
 
 module.exports = {
-  runHealekaAgent,
+  runDocMyndAgent,
   checkRateLimit,
 };

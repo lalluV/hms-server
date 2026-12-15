@@ -2,6 +2,7 @@ const express = require("express");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "expenses" });
 
@@ -17,7 +18,9 @@ function expenseLookup(id, hospitalId) {
 router.get("/", async (req, res) => {
   try {
     const Expense = req.tenantDb.model("Expense");
-    const expenses = await Expense.find({ hospitalId: req.hospitalId }).sort({
+    const expenses = await Expense.find(
+      applyBranchFilter(req, { hospitalId: req.hospitalId }),
+    ).sort({
       createdAt: -1,
     });
     res.json(expenses);
@@ -36,13 +39,15 @@ router.get("/date-range", async (req, res) => {
         .status(400)
         .json({ message: "startDate and endDate are required" });
     }
-    const expenses = await Expense.find({
-      hospitalId: req.hospitalId,
-      createdAt: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
-      },
-    }).sort({ createdAt: -1 });
+    const expenses = await Expense.find(
+      applyBranchFilter(req, {
+        hospitalId: req.hospitalId,
+        createdAt: {
+          $gte: new Date(startDate),
+          $lte: new Date(endDate),
+        },
+      }),
+    ).sort({ createdAt: -1 });
     res.json(expenses);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -53,10 +58,12 @@ router.get("/date-range", async (req, res) => {
 router.get("/category/:category", async (req, res) => {
   try {
     const Expense = req.tenantDb.model("Expense");
-    const expenses = await Expense.find({
-      category: req.params.category,
-      hospitalId: req.hospitalId,
-    }).sort({ createdAt: -1 });
+    const expenses = await Expense.find(
+      applyBranchFilter(req, {
+        category: req.params.category,
+        hospitalId: req.hospitalId,
+      }),
+    ).sort({ createdAt: -1 });
     res.json(expenses);
   } catch (error) {
     res.status(500).json({ message: error.message });

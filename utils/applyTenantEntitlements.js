@@ -1,6 +1,8 @@
 const auth = require("../middleware/auth");
 const flexibleAuth = require("../middleware/flexibleAuth");
 const tenantDb = require("../middleware/tenantDb");
+const branchContext = require("../middleware/branchContext");
+const { activityLogger } = require("../middleware/activityLogger");
 const { loadEntitlements, requireActiveSubscription, requireModule } = require("../middleware/entitlements");
 
 /**
@@ -19,6 +21,10 @@ function applyTenantEntitlements(router, options) {
   router.use(requireModule(moduleKey));
   if (includeTenantDb) {
     router.use(tenantDb);
+    // Optional x-branch-id → req.branch (no-op when no branch is selected).
+    router.use(branchContext);
+    // Records who changed what for the routes listed in activityLogger.
+    router.use(activityLogger);
   }
 }
 

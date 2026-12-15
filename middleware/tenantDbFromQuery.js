@@ -1,46 +1,43 @@
-const { getTenantConnection } = require("../utils/tenantDb");
+const mongoose = require("mongoose");
+const { resolveTenantContext } = require("../utils/tenantRouter");
+const { runWithTenantScope } = require("../utils/tenantContext");
 
 /**
  * Tenant Database Middleware for PUBLIC routes (e.g. diagnostics login/registration)
- * Gets hospitalId from query param or request body (no auth required)
- * Used by: diagnostics-users phone routes, send-otp, verify-otp
+ * Gets hospitalId from query param or request body (no auth required).
+ * The id is validated as an ObjectId and must belong to an existing hospital,
+ * so callers cannot make the server open arbitrary databases.
  */
 async function tenantDbFromQuery(req, res, next) {
-  try {
-    const hospitalId =
-      req.query?.hospitalId || req.body?.hospitalId || req.params?.hospitalId;
-
-    if (!hospitalId) {
-      return res.status(400).json({
-        message:
-          "hospitalId is required. Provide it as query param (?hospitalId=...) or in request body.",
-      });
-    }
-
-    req.hospitalId = hospitalId;
-
-    const tenantConnection = await getTenantConnection(hospitalId);
-
-    if (!tenantConnection) {
-      return res.status(500).json({
-        message: "Failed to connect to tenant database",
-      });
-    }
-
-    req.tenantDb = tenantConnection;
-
-    req.getTenantModel = (modelName) => {
-      return req.tenantDb.model(modelName);
-    };
-
-    next();
-  } catch (error) {
-    console.error("❌ Tenant DB (from query) middleware error:", error);
-    res.status(500).json({
-      message: "Error connecting to tenant database",
-      error: error.message,
+  const raw = req.query?.hospitalId || req.body?.hospitalId || req.params?.hospitalId;
+  if (!raw) {
+    return res.status(400).json({
+      message:
+        "hospitalId is required. Provide it as query param (?hospitalId=...) or in request body.",
     });
   }
+
+  const hospitalId = String(raw);
+  if (!mongoose.Types.ObjectId.isValid(hospitalId)) {
+    return res.status(400).json({ message: "Invalid hospitalId" });
+  }
+
+  let context;
+  try {
+    context = await resolveTenantContext(hospitalId);
+  } catch (error) {
+    console.error("❌ Tenant DB (from query) middleware error:", error.message);
+    return res.status(404).json({ message: "Hospital not found" });
+  }
+
+  req.hospitalId = hospitalId;
+  req.tenantDb = context.connection;
+  req.getTenantModel = (modelName) => req.tenantDb.model(modelName);
+
+  return runWithTenantScope(
+    { hospitalId, connection: context.connection, enforce: context.shared },
+    () => next(),
+  );
 }
 
 module.exports = tenantDbFromQuery;

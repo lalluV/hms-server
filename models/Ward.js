@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const wardSchema = new mongoose.Schema(
   {
@@ -33,5 +34,8 @@ const wardSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Optional branch (location); records without one belong to the main branch.
+wardSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Ward", wardSchema);

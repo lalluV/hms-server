@@ -8,11 +8,14 @@ pnpm-debug.log*
 lerna-debug.log*
 
 .env
+.env.*
+!.env.example
+uploads/*
+!uploads/.gitkeep
 node_modules
 dist
 dist-ssr
 *.local
-package-lock.json
 tmp
 test
 

@@ -1,5 +1,19 @@
+const mongoose = require("mongoose");
 const Hospital = require("../models/Hospital");
 const { buildEntitlements } = require("../services/entitlementsService");
+const { TtlCache } = require("../utils/ttlCache");
+
+// Hospital row + entitlements are read on every request; a short cache keeps
+// the master DB off the hot path. Subscription changes apply within the TTL.
+const hospitalCache = new TtlCache({
+  ttlMs: Number(process.env.ENTITLEMENTS_CACHE_MS || 15_000),
+  maxEntries: 20_000,
+});
+
+function invalidateHospitalCache(hospitalId) {
+  if (hospitalId) hospitalCache.delete(String(hospitalId));
+  else hospitalCache.clear();
+}
 
 /**
  * After `auth` or `flexibleAuth` — requires `req.hospitalId` from JWT.
@@ -14,13 +28,26 @@ async function loadEntitlements(req, res, next) {
       });
     }
 
-    const hospital = await Hospital.findById(hospitalId);
-    if (!hospital) {
-      return res.status(404).json({ message: "Hospital not found" });
+    if (!mongoose.Types.ObjectId.isValid(String(hospitalId))) {
+      return res.status(400).json({ message: "Invalid hospital context" });
     }
 
-    req.hospitalRow = hospital;
-    req.entitlements = buildEntitlements(hospital);
+    let cached = hospitalCache.get(String(hospitalId));
+    if (!cached) {
+      const hospital = await Hospital.findById(hospitalId);
+      if (!hospital) {
+        return res.status(404).json({ message: "Hospital not found" });
+      }
+      cached = { hospital, entitlements: buildEntitlements(hospital) };
+      hospitalCache.set(String(hospitalId), cached);
+    }
+
+    if (cached.hospital.active === false) {
+      return res.status(403).json({ code: "HOSPITAL_INACTIVE", message: "Hospital account is inactive." });
+    }
+
+    req.hospitalRow = cached.hospital;
+    req.entitlements = cached.entitlements;
     next();
   } catch (error) {
     console.error("loadEntitlements error:", error);
@@ -71,6 +98,7 @@ function requireModule(moduleKey) {
 }
 
 module.exports = {
+  invalidateHospitalCache,
   loadEntitlements,
   requireActiveSubscription,
   requireModule,

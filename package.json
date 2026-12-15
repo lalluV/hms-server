@@ -9,7 +9,9 @@
     "seed:portal-staff": "node scripts/seedPortalStaff.js",
     "catalog:build": "node scripts/buildMasterLabCatalog.js",
     "catalog:validate": "node scripts/buildMasterLabCatalog.js --validate-only",
-    "catalog:apply": "node scripts/applyMasterLabCatalog.js"
+    "catalog:apply": "node scripts/applyMasterLabCatalog.js",
+    "migrate:branches": "node scripts/migrateDefaultBranches.js",
+    "start:prod": "NODE_ENV=production node server.js"
   },
   "keywords": [],
   "author": "",
@@ -31,7 +33,15 @@
     "mongoose": "^8.14.3",
     "multer": "^2.0.2",
     "pdf-lib": "^1.17.1",
-    "sharp": "^0.34.3",
-    "uuid": "^11.1.0"
+    "sharp": "^0.35.5",
+    "uuid": "^11.1.1"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
   }
 }

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const prescriptionSchema = new mongoose.Schema(
   {
@@ -96,5 +97,8 @@ prescriptionSchema.index({ hospitalId: 1, pharmacyStatus: 1, createdAt: -1 });
 prescriptionSchema.index({ hospitalId: 1, doctorId: 1, date: -1 });
 prescriptionSchema.index({ hospitalId: 1, followUpDate: 1 });
 prescriptionSchema.index({ hospitalId: 1, prescriptionId: 1 }, { unique: true });
+
+// Optional branch (location); records without one belong to the main branch.
+prescriptionSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Prescription", prescriptionSchema);

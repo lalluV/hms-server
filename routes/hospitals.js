@@ -11,6 +11,20 @@ const { getTenantDatabaseName } = require("../utils/tenantDb");
 
 router.use(adminAuth);
 
+// Any admin write may change subscription, active flag or tenancy mode:
+// drop the per-process caches so the change applies immediately.
+const { invalidateHospitalCache } = require("../middleware/entitlements");
+const { invalidateTenancyCache } = require("../utils/tenantRouter");
+router.use((req, res, next) => {
+  if (req.method !== "GET") {
+    res.on("finish", () => {
+      invalidateHospitalCache();
+      invalidateTenancyCache();
+    });
+  }
+  next();
+});
+
 // @route   GET api/hospitals
 // @desc    Get all hospitals
 // @access  SuperAdmin

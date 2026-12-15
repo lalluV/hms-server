@@ -1,28 +1,28 @@
 /**
- * Security Headers Middleware
- * Standard HTTP security headers without heavy external dependencies.
+ * Security headers for a JSON API (no external dependency).
  */
 function securityHeaders(req, res, next) {
-  // Prevent MIME type sniffing
   res.setHeader("X-Content-Type-Options", "nosniff");
-
-  // Prevent clickjacking by only allowing frames from same origin
-  res.setHeader("X-Frame-Options", "SAMEORIGIN");
-
-  // Legacy XSS filter activation
-  res.setHeader("X-XSS-Protection", "1; mode=block");
-
-  // Strict Referrer Policy
+  res.setHeader("X-Frame-Options", "DENY");
+  // Modern browsers ignore the legacy XSS auditor; "0" avoids its known side-channel bugs.
+  res.setHeader("X-XSS-Protection", "0");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-
-  // Remove X-Powered-By if present
+  // The API only returns JSON / files: nothing it serves should run scripts or be framed.
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  );
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  res.setHeader("Origin-Agent-Cluster", "?1");
   res.removeHeader("X-Powered-By");
 
-  // HSTS for HTTPS connections (1 year)
-  if (req.secure || req.headers["x-forwarded-proto"] === "https") {
+  if (req.secure) {
     res.setHeader(
       "Strict-Transport-Security",
-      "max-age=31536000; includeSubDomains; preload"
+      "max-age=31536000; includeSubDomains",
     );
   }
 

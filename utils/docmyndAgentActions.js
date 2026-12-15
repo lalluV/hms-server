@@ -1,5 +1,5 @@
 /**
- * Field-gated prepare / execute write tools for Healeka AI.
+ * Field-gated prepare / execute write tools for DocMynd AI.
  * Confirm UI only when status === "ready". execute_* only with ready pending.
  */
 
@@ -8,7 +8,7 @@ const {
   setDraft,
   clearDraft,
   getByActionId,
-} = require("./healekaAgentPending");
+} = require("./docmyndAgentPending");
 const {
   findReusableVisit,
   findTargetVisit,
@@ -24,7 +24,7 @@ const {
   analyzePrescriptionGaps,
   formatCompletionNudge,
   buildVitalsEntry,
-} = require("./healekaPrescriptionHelpers");
+} = require("./docmyndPrescriptionHelpers");
 
 const APPOINTMENT_ROLES = [
   "Receptionist",

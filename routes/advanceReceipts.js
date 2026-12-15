@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 
 const { rejectClinicalBilling } = require("../utils/clinicalMode");
 
@@ -24,6 +25,8 @@ router.get("/", async (req, res) => {
 
     // Build query
     const query = { hospitalId: req.hospitalId };
+    // Patient-centric lookups stay hospital-wide; location lists follow the branch.
+    if (!patientId) applyBranchFilter(req, query);
 
     // Filter by status
     if (status) {
@@ -171,10 +174,12 @@ router.get("/patient/:patientId", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
-    const receipts = await AdvanceReceipt.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await AdvanceReceipt.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(receipts);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -186,13 +191,15 @@ router.get("/date-range", async (req, res) => {
   try {
     const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
     const { startDate, endDate } = req.query;
-    const receipts = await AdvanceReceipt.find({
-      date: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
-      },
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await AdvanceReceipt.find(
+      applyBranchFilter(req, {
+        date: {
+          $gte: new Date(startDate),
+          $lte: new Date(endDate),
+        },
+        hospitalId: req.hospitalId,
+      }),
+    );
     res.json(receipts);
   } catch (error) {
     res.status(500).json({ message: error.message });

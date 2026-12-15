@@ -3,7 +3,8 @@ const { REPORT_DEPT_REGEX } = require("../utils/reportDepartments");
 const router = express.Router();
 const mongoose = require("mongoose");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { getTenantConnection } = require("../utils/tenantDb");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
 const Hospital = require("../models/Hospital");
 const {
   sendLabReportWhatsApp,
@@ -18,6 +19,7 @@ const {
   normalizeReceiptItemsForStorage,
 } = require("../utils/hydrateDiagnosticParameters");
 const { prepareClinicalDiagnosticsBody } = require("../utils/clinicalMode");
+const { buildPublicViewUrl } = require("../utils/publicLinks");
 
 async function resolveReceiptPatientPhone(req, receipt) {
   if (!receipt) return null;
@@ -387,6 +389,8 @@ router.get("/", async (req, res) => {
     } = req.query;
 
     const andConditions = [{ hospitalId: req.hospitalId }];
+    // Patient-centric lookups stay hospital-wide; location lists follow the branch.
+    if (!patientId && hasBranch(req)) andConditions.push(branchFilter(req));
 
     if (type) {
       if (type.includes(",")) {
@@ -659,8 +663,7 @@ router.post("/:id/send-whatsapp", async (req, res) => {
       receiptId: String(receipt._id),
     });
 
-    const cleanBase = String(viewBaseUrl).replace(/\/+$/, "");
-    const viewUrl = `${cleanBase}/view/report/${token}`;
+    const viewUrl = buildPublicViewUrl("report", token, viewBaseUrl);
 
     const result = await sendLabReportWhatsApp({
       phone,
@@ -722,10 +725,12 @@ router.get("/patient/:patientId", async (req, res) => {
 router.get("/type/:type", async (req, res) => {
   try {
     const DiagnosticsReceipt = req.tenantDb.model("DiagnosticsReceipt");
-    const receipts = await DiagnosticsReceipt.find({
-      type: req.params.type,
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await DiagnosticsReceipt.find(
+      applyBranchFilter(req, {
+        type: req.params.type,
+        hospitalId: req.hospitalId,
+      }),
+    );
     const hydrated = await withLiveParameters(req, receipts);
     res.json(hydrated);
   } catch (error) {
@@ -737,10 +742,12 @@ router.get("/type/:type", async (req, res) => {
 router.get("/status/:status", async (req, res) => {
   try {
     const DiagnosticsReceipt = req.tenantDb.model("DiagnosticsReceipt");
-    const receipts = await DiagnosticsReceipt.find({
-      status: req.params.status,
-      hospitalId: req.hospitalId,
-    });
+    const receipts = await DiagnosticsReceipt.find(
+      applyBranchFilter(req, {
+        status: req.params.status,
+        hospitalId: req.hospitalId,
+      }),
+    );
     const hydrated = await withLiveParameters(req, receipts);
     res.json(hydrated);
   } catch (error) {

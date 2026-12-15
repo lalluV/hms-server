@@ -1,69 +1,79 @@
 /**
- * In-Memory Sliding Window Rate Limiter Middleware
- * Protects auth and sensitive endpoints against brute-force and credential stuffing.
+ * In-memory fixed-window rate limiter.
+ *
+ * - Keys on `req.ip`, which Express derives from X-Forwarded-For ONLY for the
+ *   proxy hops allowed by `app.set("trust proxy", ...)`. Reading the header
+ *   directly (as before) let any client spoof a fresh IP per request and walk
+ *   straight past brute-force protection.
+ * - Optional `keyGenerator` lets a route limit per user / per hospital.
+ * - Memory is bounded (`maxKeys`) so a flood of distinct IPs cannot exhaust RAM.
+ *
+ * Limits are per Node process. When running several instances behind a load
+ * balancer, effective limits are multiplied by the instance count; put an edge
+ * limiter (Nginx `limit_req`, Cloudflare rate-limiting) in front for hard caps.
  */
+
+function defaultKey(req) {
+  return req.ip || req.socket?.remoteAddress || "unknown_ip";
+}
 
 function createRateLimiter(options = {}) {
   const {
-    windowMs = 15 * 60 * 1000, // 15 minutes default
-    max = 20, // max requests per window per IP
+    windowMs = 15 * 60 * 1000,
+    max = 20,
     message = { message: "Too many requests. Please try again later." },
     statusCode = 429,
+    keyGenerator = defaultKey,
+    maxKeys = 100_000,
+    skip = null,
   } = options;
 
-  // Map of IP -> array of timestamps
+  // key -> { count, resetAt }
   const hits = new Map();
 
-  // Periodic cleanup of stale entries every 5 minutes
   const cleanupInterval = setInterval(() => {
     const now = Date.now();
-    for (const [ip, timestamps] of hits.entries()) {
-      const validTimestamps = timestamps.filter((t) => now - t < windowMs);
-      if (validTimestamps.length === 0) {
-        hits.delete(ip);
-      } else {
-        hits.set(ip, validTimestamps);
-      }
+    for (const [key, entry] of hits) {
+      if (entry.resetAt <= now) hits.delete(key);
     }
-  }, 5 * 60 * 1000);
-
-  // Unref interval so it does not keep process alive in tests
-  if (cleanupInterval.unref) {
-    cleanupInterval.unref();
-  }
+  }, Math.min(windowMs, 60 * 1000));
+  if (cleanupInterval.unref) cleanupInterval.unref();
 
   return function rateLimiter(req, res, next) {
-    const ip =
-      req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-      req.socket.remoteAddress ||
-      "unknown_ip";
+    if (skip && skip(req)) return next();
 
+    const key = String(keyGenerator(req) || defaultKey(req));
     const now = Date.now();
-    const timestamps = hits.get(ip) || [];
+    let entry = hits.get(key);
 
-    // Filter to timestamps within current window
-    const windowStart = now - windowMs;
-    const recentHits = timestamps.filter((t) => t > windowStart);
-
-    // Set standard rate limit headers
-    const remaining = Math.max(0, max - recentHits.length);
-    const resetTime = Math.ceil((recentHits[0] ? recentHits[0] + windowMs : now + windowMs) / 1000);
-
-    res.setHeader("RateLimit-Limit", max);
-    res.setHeader("RateLimit-Remaining", remaining);
-    res.setHeader("RateLimit-Reset", resetTime);
-
-    if (recentHits.length >= max) {
-      const retryAfter = Math.ceil((recentHits[0] + windowMs - now) / 1000);
-      res.setHeader("Retry-After", retryAfter);
-      return res.status(statusCode).json(message);
+    if (!entry || entry.resetAt <= now) {
+      if (!entry && hits.size >= maxKeys) {
+        // Drop the oldest key to stay within the memory budget.
+        hits.delete(hits.keys().next().value);
+      }
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
     }
 
-    recentHits.push(now);
-    hits.set(ip, recentHits);
+    entry.count += 1;
+    const remaining = Math.max(0, max - entry.count);
+    res.setHeader("RateLimit-Limit", max);
+    res.setHeader("RateLimit-Remaining", remaining);
+    res.setHeader("RateLimit-Reset", Math.ceil((entry.resetAt - now) / 1000));
 
-    next();
+    if (entry.count > max) {
+      res.setHeader("Retry-After", Math.ceil((entry.resetAt - now) / 1000));
+      return res.status(statusCode).json(message);
+    }
+    return next();
   };
 }
 
-module.exports = { createRateLimiter };
+/** Key by authenticated principal when available, falling back to IP. */
+function userOrIpKey(req) {
+  if (req.user && req.user.id) return `u:${req.user.id}`;
+  if (req.adminUser && req.adminUser.id) return `a:${req.adminUser.id}`;
+  return `ip:${defaultKey(req)}`;
+}
+
+module.exports = { createRateLimiter, userOrIpKey };

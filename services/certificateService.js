@@ -6,6 +6,11 @@ const DiagnosticsReceipt = require("../models/DiagnosticsReceipt");
 const Hospital = require("../models/Hospital");
 const { sendWhatsAppTextMessage } = require("../utils/whatsappCloud");
 
+/** Diagnosis text without the summary editor's formatting marks. */
+function plainDiagnosis(value) {
+  return String(value || "").replace(/\*\*|~~|__|\^\^|⟦[^⟧]*⟧/g, "").trim();
+}
+
 /**
  * Generate unique serial certificate number based on year and type
  */
@@ -123,7 +128,7 @@ async function prefillIpdEssentialityData(hospitalId, admissionId) {
     doctorId: admission.doctorId,
     doctorName: admission.consultantDoctor || admission.doctorName || "Consultant Physician",
     department: admission.department || "General Medicine",
-    diagnosis: admission.provisionalDiagnosis || admission.finalDiagnosis || "Inpatient Care",
+    diagnosis: admission.provisionalDiagnosis || plainDiagnosis(admission.finalDiagnosis) || "Inpatient Care",
     medicines,
     labTests,
     totalClaimAmount,

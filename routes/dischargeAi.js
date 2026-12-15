@@ -76,7 +76,7 @@ DISCHARGE SUMMARY FOLLOW-UP MODE — PATCH ONLY
 
 3. DISCHARGE FIELDS:
 - "finalDiagnosis": Confirmed medical diagnosis at discharge (e.g. "Acute Gastroenteritis with moderate dehydration resolved").
-- "dischargeCondition": Patient condition at discharge: "Stable" | "Improved" | "Recovering" | "Critical" | "Palliative" | "LAMA" | "Death"
+- "dischargeCondition": Patient condition at discharge: "Stable" | "Improved" | "Recovering" | "Critical" | "Palliative" | "Discharge at Request" | "Referred to Higher Center" | "LAMA" | "Death"
 - "dischargeDestination": Destination: "Home" | "Outpatient Care" | "Another Hospital" | "Rehabilitation Center"
 - "dischargeInstructions": Patient counselling, diet advice, precautions, activity, wound care, red-flag warning signs.
 - "followUpPlan": Review timeline (e.g. "Review in OPD after 7 days with repeat CBC") and appointments.
@@ -821,6 +821,8 @@ ${focus ? `FOCUSED SECTION: ${focus}` : "FOCUSED SECTION: none"}
 INSTRUCTION:
 ${instruction.trim()}
 
+Section text may contain formatting marks: **bold**, ~~italic~~, __underline__, ^^ALL CAPS^^, ⟦+2⟧larger⟦/⟧, ⟦-1⟧smaller⟦/⟧. Keep existing marks around text you do not change. To format text as asked (for example "make this all caps"), use these marks one line at a time.
+
 Return the minimal JSON patch.`;
 
     const messages = [
@@ -965,6 +967,7 @@ router.post("/synthesize-case", async (req, res) => {
       patient = {},
       diagnosticsReceipts = [],
       outsideReports = [],
+      currentSummary = null,
     } = req.body || {};
     const umr = patient?.UMRNo || patient?.id;
 
@@ -993,6 +996,40 @@ router.post("/synthesize-case", async (req, res) => {
       patient.provisionalDiagnosis ||
       patient.emergencyAssessment?.provisionalDiagnosis ||
       "";
+
+    const pastMedicalHistory =
+      patient.pastMedicalHistory ||
+      patient.emergencyAssessment?.pastMedicalHistory ||
+      "";
+    const writtenSections = (
+      Array.isArray(currentSummary?.sections) ? currentSummary.sections : []
+    )
+      .map((sec) => ({
+        id: String(sec?.id || ""),
+        title: String(sec?.title || "").slice(0, 120),
+        content: String(sec?.content || "").slice(0, 4000),
+      }))
+      .filter((sec) => sec.content.trim())
+      .slice(0, 40);
+    const removedLines = (
+      Array.isArray(currentSummary?.removed) ? currentSummary.removed : []
+    )
+      .map((line) => String(line || "").slice(0, 240))
+      .filter((line) => line && !line.startsWith("heading:"))
+      .slice(-150);
+    const additionsOnly = writtenSections.length
+      ? `
+THE DOCTOR HAS ALREADY WRITTEN THIS SUMMARY. ADDITIONS ONLY:
+Already written:
+${JSON.stringify(writtenSections)}
+Already offered or removed by the doctor:
+${JSON.stringify(removedLines)}
+- In summarySections and pastMedicalHistory return ONLY facts from the stay data that are missing from both lists above, such as a newly entered outside report.
+- Use the id and title of the matching written section. Return only the new lines, never the existing lines, and never a reworded copy.
+- Do not return a fact that the doctor wrote differently: the doctor's version is correct.
+- Return an empty summarySections array when nothing is new.
+`
+      : "";
 
     // Emergency / Casualty assessment & ER treatment details
     const emergencyAssessment = patient.emergencyAssessment || {};
@@ -1179,6 +1216,7 @@ Admitted on: ${patient.admissionDate || "N/A"}.
 
 CLINICAL STAY DATA:
 - Reason for Admission / Provisional Diagnosis: ${provisionalDiagnosis || "Not recorded"}
+- Past medical history (recorded): ${pastMedicalHistory || "Not recorded"}
 - Emergency / Casualty note: ${emergencyNotes || "None documented"}
 - Emergency evaluation facts (MLC, medical officer, examination, vitals on arrival, ER investigations): ${erTriageDetails || "None recorded"}
 - Medicines given in ER: ${casualtyTreatmentStr || "None recorded"}
@@ -1230,11 +1268,17 @@ READABLE CONTENT FORMAT (required):
 - Put each distinct clinical point on its own line starting with "- ".
 - Keep each line concise. Separate lines with \\n.
 - Do NOT write walls of continuous prose in summarySections.content, dischargeInstructions, or followUpPlan.
+- dischargeCondition is one of: Stable, Improved, Recovering, Critical, Palliative, Discharge at Request, Referred to Higher Center, LAMA, Death. Use Discharge at Request, Referred to Higher Center or LAMA only when the record says so.
 - If condition is LAMA or Death, set dischargeCondition accordingly and include "counselling" remarks as short bullets.
 
+PAST MEDICAL HISTORY:
+- Put earlier illnesses, long-term conditions, previous surgery and regular medicines in "pastMedicalHistory" only, one per "- " line. Use "" when none is recorded.
+- Never put them under History of presenting complaints.
+${additionsOnly}
 Return strictly valid JSON:
 {
   "finalDiagnosis": "Confirmed clinical diagnosis at discharge",
+  "pastMedicalHistory": "- Type 2 diabetes mellitus, 5 years",
   "dischargeCondition": "Stable",
   "dischargeDestination": "Home",
   "summarySections": [

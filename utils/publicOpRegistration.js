@@ -47,10 +47,7 @@ function buildPublicRegistrationKey({ hospitalId, phone, name, age, gender }) {
 }
 
 function getClientIp(req) {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0].trim();
-  }
+  // req.ip honours `trust proxy`; raw X-Forwarded-For is client-controlled.
   return req.ip || req.socket?.remoteAddress || "unknown";
 }
 
@@ -59,6 +56,12 @@ function checkPublicOpRateLimit(req) {
   const key = `${hospitalId}:${getClientIp(req)}`;
   const now = Date.now();
   let bucket = rateBuckets.get(key);
+  if (!bucket && rateBuckets.size >= 50000) {
+    for (const [k, b] of rateBuckets) {
+      if (now - b.windowStart > RATE_WINDOW_MS) rateBuckets.delete(k);
+    }
+    if (rateBuckets.size >= 50000) rateBuckets.delete(rateBuckets.keys().next().value);
+  }
   if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
     bucket = { windowStart: now, count: 0 };
     rateBuckets.set(key, bucket);

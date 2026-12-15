@@ -43,6 +43,8 @@ const dischargeSummarySchema = new mongoose.Schema(
     documentSections: [mongoose.Schema.Types.Mixed],
     // Discharge-only text for record-based headings (allergies, history…); patient record untouched
     sectionOverrides: mongoose.Schema.Types.Mixed,
+    // Lines and headings Autofill already offered or the doctor removed.
+    autofillMemory: { type: [String], default: undefined },
 
     // Clinical orders. These are the only medication and lab lists.
     dischargeMedications: [mongoose.Schema.Types.Mixed],

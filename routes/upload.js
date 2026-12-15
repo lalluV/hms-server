@@ -4,6 +4,7 @@ const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
 const { v4: uuidv4 } = require("uuid");
 const dotenv = require("dotenv");
 const FileMerger = require("../utils/fileMerger");
+const { scanLabReport } = require("../services/labReportScanService");
 
 dotenv.config();
 
@@ -16,7 +17,7 @@ applyEntitlementsNoTenantDb(router, { moduleKey: "core", useAuth: "flexible" });
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 50 * 1024 * 1024, // 50MB limit per file
+    fileSize: Number(process.env.UPLOAD_MAX_FILE_MB || 20) * 1024 * 1024,
     files: 10, // Maximum 10 files per upload
   },
 });
@@ -34,18 +35,67 @@ const s3Client = new S3Client({
 // Initialize file merger
 const fileMerger = new FileMerger();
 
+// ---------------------------------------------------------------------------
+// Upload safety helpers
+// ---------------------------------------------------------------------------
+const IMAGE_MIME_EXT = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+const DOCUMENT_MIME_EXT = {
+  ...IMAGE_MIME_EXT,
+  "application/pdf": "pdf",
+  "text/plain": "txt",
+  "text/csv": "csv",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+};
+
+/** Raster images only — SVG can carry script and is rejected. */
+function isAllowedImage(file) {
+  return Boolean(file && IMAGE_MIME_EXT[String(file.mimetype).toLowerCase()]);
+}
+
+function isAllowedDocument(file) {
+  return Boolean(file && DOCUMENT_MIME_EXT[String(file.mimetype).toLowerCase()]);
+}
+
+/** Extension derived from the validated MIME type, never trusted from the filename. */
+function safeExtension(file) {
+  const mapped = DOCUMENT_MIME_EXT[String(file?.mimetype || "").toLowerCase()];
+  if (mapped) return mapped;
+  const raw = String(file?.originalname || "").split(".").pop().toLowerCase();
+  return /^[a-z0-9]{1,8}$/.test(raw) ? raw : "bin";
+}
+
+/** Make a client-supplied value safe to use as one object-key path segment. */
+function safeSegment(value, fallback = "unassigned") {
+  const cleaned = String(value ?? "")
+    .replace(/[^A-Za-z0-9_-]/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
+function tenantKeyPrefix(req) {
+  return safeSegment(req.hospitalId, "unscoped");
+}
+
+function errorDetails(error) {
+  return process.env.NODE_ENV === "production" ? undefined : error?.message;
+}
+
 const REPORT_EXTRACT_OPENAI_MODEL =
   process.env.OPENAI_REPORT_MODEL || "gpt-6-luna";
 const REPORT_EXTRACT_GEMINI_MODEL =
   process.env.GEMINI_REPORT_MODEL || "gemini-3.1-flash-lite";
 
 // Test endpoint to verify the route is working
-router.get("/test-consent", (req, res) => {
-  res.json({
-    message: "Consent upload route is working",
-    timestamp: new Date().toISOString(),
-  });
-});
 
 // Handle signature upload
 router.post("/signature", upload.single("signature"), async (req, res) => {
@@ -60,7 +110,7 @@ router.post("/signature", upload.single("signature"), async (req, res) => {
     }
 
     // Validate file type
-    if (!req.file.mimetype.startsWith("image/")) {
+    if (!isAllowedImage(req.file)) {
       return res
         .status(400)
         .json({ error: "Only image files are allowed for signatures" });
@@ -74,10 +124,10 @@ router.post("/signature", upload.single("signature"), async (req, res) => {
     }
 
     // Generate a unique filename for the signature
-    const fileExtension = req.file.originalname.split(".").pop();
+    const fileExtension = safeExtension(req.file);
     const fileName = `${
-      req.hospitalId
-    }/signatures/${employeeId}/${uuidv4()}.${fileExtension}`;
+      tenantKeyPrefix(req)
+    }/signatures/${safeSegment(employeeId)}/${uuidv4()}.${fileExtension}`;
 
     // Upload to R2
     const command = new PutObjectCommand({
@@ -106,7 +156,7 @@ router.post("/signature", upload.single("signature"), async (req, res) => {
     console.error("Error uploading signature:", error);
     res.status(500).json({
       error: "Failed to upload signature",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -123,7 +173,7 @@ router.post("/photo", upload.single("photo"), async (req, res) => {
       return res.status(400).json({ error: "Employee ID is required" });
     }
 
-    if (!req.file.mimetype.startsWith("image/")) {
+    if (!isAllowedImage(req.file)) {
       return res
         .status(400)
         .json({ error: "Only image files are allowed for photos" });
@@ -135,10 +185,10 @@ router.post("/photo", upload.single("photo"), async (req, res) => {
         .json({ error: "Photo file size should be less than 5MB" });
     }
 
-    const fileExtension = req.file.originalname.split(".").pop();
+    const fileExtension = safeExtension(req.file);
     const fileName = `${
-      req.hospitalId
-    }/employees/${employeeId}/${uuidv4()}.${fileExtension}`;
+      tenantKeyPrefix(req)
+    }/employees/${safeSegment(employeeId)}/${uuidv4()}.${fileExtension}`;
 
     const command = new PutObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,
@@ -165,7 +215,7 @@ router.post("/photo", upload.single("photo"), async (req, res) => {
     console.error("Error uploading employee photo:", error);
     res.status(500).json({
       error: "Failed to upload photo",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -193,7 +243,7 @@ router.post("/hospital-logo", upload.single("logo"), async (req, res) => {
       return res.status(400).json({ error: "No logo file uploaded" });
     }
 
-    if (!req.file.mimetype.startsWith("image/")) {
+    if (!isAllowedImage(req.file)) {
       return res
         .status(400)
         .json({ error: "Only image files are allowed for the hospital logo" });
@@ -205,9 +255,9 @@ router.post("/hospital-logo", upload.single("logo"), async (req, res) => {
         .json({ error: "Logo file size should be less than 5MB" });
     }
 
-    const fileExtension = req.file.originalname.split(".").pop();
+    const fileExtension = safeExtension(req.file);
     const fileName = `${
-      req.hospitalId
+      tenantKeyPrefix(req)
     }/branding/logo/${uuidv4()}.${fileExtension}`;
 
     const command = new PutObjectCommand({
@@ -235,7 +285,7 @@ router.post("/hospital-logo", upload.single("logo"), async (req, res) => {
     console.error("Error uploading hospital logo:", error);
     res.status(500).json({
       error: "Failed to upload hospital logo",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -255,7 +305,7 @@ router.post("/stamp", upload.single("stamp"), async (req, res) => {
     }
 
     // Validate file type
-    if (!req.file.mimetype.startsWith("image/")) {
+    if (!isAllowedImage(req.file)) {
       return res
         .status(400)
         .json({ error: "Only image files are allowed for stamps" });
@@ -269,10 +319,10 @@ router.post("/stamp", upload.single("stamp"), async (req, res) => {
     }
 
     // Generate a unique filename for the stamp
-    const fileExtension = req.file.originalname.split(".").pop();
+    const fileExtension = safeExtension(req.file);
     const fileName = `${
-      req.hospitalId
-    }/stamps/${department}/${category}/${uuidv4()}.${fileExtension}`;
+      tenantKeyPrefix(req)
+    }/stamps/${safeSegment(department)}/${safeSegment(category)}/${uuidv4()}.${fileExtension}`;
 
     // Upload to R2
     const command = new PutObjectCommand({
@@ -306,7 +356,7 @@ router.post("/stamp", upload.single("stamp"), async (req, res) => {
     console.error("Error uploading stamp:", error);
     res.status(500).json({
       error: "Failed to upload stamp",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -345,11 +395,8 @@ router.post(
 
       // Generate a unique filename for the merged PDF
       const hospitalKey =
-        req.hospitalId ||
-        req.headers["x-hospital-code"] ||
-        req.headers["x-hospital-id"] ||
-        "reports";
-      const fileName = `${hospitalKey}/${receiptId}/${testId}/merged_${uuidv4()}.pdf`;
+        tenantKeyPrefix(req);
+      const fileName = `${hospitalKey}/${safeSegment(receiptId)}/${safeSegment(testId)}/merged_${uuidv4()}.pdf`;
 
     // Upload merged PDF to R2
     const command = new PutObjectCommand({
@@ -405,7 +452,7 @@ router.post(
     console.error("Error processing file upload:", error);
     res.status(500).json({
       error: "Failed to process files",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -416,12 +463,12 @@ router.post("/outside-report", upload.single("file"), async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded" });
     }
+    if (!isAllowedDocument(req.file)) {
+      return res.status(400).json({ error: "Unsupported file type" });
+    }
     const hospitalKey =
-      req.hospitalId ||
-      req.headers["x-hospital-code"] ||
-      req.headers["x-hospital-id"] ||
-      "reports";
-    const admissionId = String(req.body?.admissionId || "unassigned");
+      tenantKeyPrefix(req);
+    const admissionId = safeSegment(req.body?.admissionId);
     const rawExt = String(req.file.originalname || "")
       .split(".")
       .pop()
@@ -457,7 +504,7 @@ router.post("/outside-report", upload.single("file"), async (req, res) => {
     console.error("Error uploading outside report:", error);
     res.status(500).json({
       error: "Failed to upload outside report",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -802,14 +849,23 @@ ${text.slice(0, 12000)}`;
   return { impression: "" };
 }
 
-function isAllowedReportFileUrl(raw) {
+function isAllowedReportFileUrl(raw, req) {
   try {
     const parsed = new URL(String(raw || ""));
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
     const allowed = String(process.env.R2_PUBLIC_URL || "").trim();
     if (!allowed) return false;
     const base = new URL(allowed);
-    return parsed.host === base.host;
+    if (parsed.host !== base.host || parsed.username || parsed.password) return false;
+    // Staff may only process files stored under their own hospital prefix.
+    if (req && !req.isAdmin) {
+      const basePath = base.pathname.replace(/\/+$/, "");
+      const prefix = `${basePath}/${tenantKeyPrefix(req)}/`;
+      if (!req.hospitalId || !decodeURIComponent(parsed.pathname).startsWith(prefix)) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
@@ -818,10 +874,10 @@ function isAllowedReportFileUrl(raw) {
 router.post("/extract-impression-from-file", async (req, res) => {
   try {
     const fileUrl = String(req.body?.fileUrl || req.body?.url || "").trim();
-    if (!fileUrl || !isAllowedReportFileUrl(fileUrl)) {
+    if (!fileUrl || !isAllowedReportFileUrl(fileUrl, req)) {
       return res.status(400).json({ error: "A stored report file URL is required" });
     }
-    const fileRes = await fetch(fileUrl);
+    const fileRes = await fetch(fileUrl, { redirect: "error", signal: AbortSignal.timeout(30000) });
     if (!fileRes.ok) {
       return res.status(502).json({ error: "Could not read the report file" });
     }
@@ -845,7 +901,7 @@ router.post("/extract-impression-from-file", async (req, res) => {
     console.error("Error extracting impression from file:", error);
     res.status(500).json({
       error: "Failed to read the report file",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -853,10 +909,10 @@ router.post("/extract-impression-from-file", async (req, res) => {
 router.post("/extract-outside-reports-from-file", async (req, res) => {
   try {
     const fileUrl = String(req.body?.fileUrl || req.body?.url || "").trim();
-    if (!fileUrl || !isAllowedReportFileUrl(fileUrl)) {
+    if (!fileUrl || !isAllowedReportFileUrl(fileUrl, req)) {
       return res.status(400).json({ error: "A stored report file URL is required" });
     }
-    const fileRes = await fetch(fileUrl);
+    const fileRes = await fetch(fileUrl, { redirect: "error", signal: AbortSignal.timeout(30000) });
     if (!fileRes.ok) {
       return res.status(502).json({ error: "Could not read the report file" });
     }
@@ -880,7 +936,7 @@ router.post("/extract-outside-reports-from-file", async (req, res) => {
     console.error("Error extracting outside reports from file:", error);
     res.status(500).json({
       error: "Failed to read the outside report",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -901,7 +957,51 @@ router.post("/extract-impression", async (req, res) => {
     console.error("Error extracting impression from text:", error);
     res.status(500).json({
       error: "Failed to extract impression",
-      details: error.message,
+      details: errorDetails(error),
+    });
+  }
+});
+
+// Read a lab report photo / PDF into form values. Nothing is stored.
+router.post("/scan-lab-report", upload.single("file"), async (req, res) => {
+  try {
+    const mimeType = String(req.file?.mimetype || "").toLowerCase();
+    if (!req.file || !(isAllowedImage(req.file) || mimeType === "application/pdf")) {
+      return res.status(400).json({ error: "Choose a photo or a PDF of the report" });
+    }
+    const kind = req.body?.kind === "culture" ? "culture" : "parameters";
+    let parameters = [];
+    if (kind === "parameters") {
+      try {
+        parameters = JSON.parse(req.body?.parameters || "[]");
+      } catch {
+        parameters = [];
+      }
+      parameters = (Array.isArray(parameters) ? parameters : [])
+        .slice(0, 150)
+        .map((p) => ({
+          key: String(p?.key ?? "").slice(0, 120),
+          name: String(p?.name ?? "").slice(0, 120),
+          unit: String(p?.unit ?? "").slice(0, 40),
+        }))
+        .filter((p) => p.key && p.name);
+      if (!parameters.length) {
+        return res.status(400).json({ error: "This test has no parameters to fill" });
+      }
+    }
+    const result = await scanLabReport({
+      buffer: req.file.buffer,
+      mimeType,
+      kind,
+      testName: String(req.body?.testName || "").slice(0, 120),
+      parameters,
+    });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("Lab report scan failed:", error.message);
+    return res.status(502).json({
+      error: "Could not read the report. Try a clearer photo, or type the result.",
+      details: errorDetails(error),
     });
   }
 });
@@ -940,7 +1040,7 @@ router.post(
       console.error("Error extracting text from file:", error);
       res.status(500).json({
         error: "Failed to extract text from document",
-        details: error.message,
+        details: errorDetails(error),
       });
     }
   }
@@ -968,7 +1068,17 @@ router.post("/delete-file", async (req, res) => {
       }
     }
 
-    console.log(`Deleting file from R2 bucket ${process.env.R2_BUCKET_NAME}, key: ${key}`);
+    key = decodeURIComponent(String(key)).replace(/^\/+/, "");
+    if (!key || key.includes("..") || key.includes("\\")) {
+      return res.status(400).json({ error: "Invalid file reference" });
+    }
+    // Staff may only delete objects stored under their own hospital prefix.
+    if (!req.isAdmin) {
+      const prefix = `${tenantKeyPrefix(req)}/`;
+      if (!req.hospitalId || !key.startsWith(prefix)) {
+        return res.status(403).json({ error: "You cannot delete this file" });
+      }
+    }
     const command = new DeleteObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,
       Key: key,
@@ -985,7 +1095,7 @@ router.post("/delete-file", async (req, res) => {
     console.error("Error deleting file from R2:", error);
     res.status(500).json({
       error: "Failed to delete file",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -1008,6 +1118,9 @@ router.post("/upload-single", upload.single("file"), async (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: "No file uploaded" });
     }
+    if (!isAllowedDocument(req.file)) {
+      return res.status(400).json({ error: "Unsupported file type" });
+    }
 
     const { receiptId, testId } = req.body;
     if (!receiptId || !testId) {
@@ -1015,10 +1128,10 @@ router.post("/upload-single", upload.single("file"), async (req, res) => {
     }
 
     // Generate a unique filename
-    const fileExtension = req.file.originalname.split(".").pop();
+    const fileExtension = safeExtension(req.file);
     const fileName = `${
-      req.hospitalId
-    }/${receiptId}/${testId}/${uuidv4()}.${fileExtension}`;
+      tenantKeyPrefix(req)
+    }/${safeSegment(receiptId)}/${safeSegment(testId)}/${uuidv4()}.${fileExtension}`;
 
     // Upload to R2
     const command = new PutObjectCommand({
@@ -1042,7 +1155,7 @@ router.post("/upload-single", upload.single("file"), async (req, res) => {
     console.error("Error uploading file:", error);
     res.status(500).json({
       error: "Failed to upload file",
-      details: error.message,
+      details: errorDetails(error),
     });
   }
 });
@@ -1076,8 +1189,8 @@ router.post(
 
       // Generate a unique filename for consent
       const fileName = `${
-        req.hospitalId
-      }/consents/${patientId}/${consentType}_${consentId || uuidv4()}.pdf`;
+        tenantKeyPrefix(req)
+      }/consents/${safeSegment(patientId)}/${safeSegment(consentType)}_${safeSegment(consentId, uuidv4())}.pdf`;
 
       // Upload to R2
       const command = new PutObjectCommand({
@@ -1112,7 +1225,7 @@ router.post(
       console.error("Error stack:", error.stack);
       res.status(500).json({
         error: "Failed to upload consent file",
-        details: error.message,
+        details: errorDetails(error),
       });
     }
   }

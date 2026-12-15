@@ -3,7 +3,7 @@ const router = express.Router();
 const auth = require("../middleware/auth");
 const tenantDb = require("../middleware/tenantDb");
 const tenantDbFromQuery = require("../middleware/tenantDbFromQuery");
-const jwt = require("jsonwebtoken");
+const { signToken } = require("../utils/jwt");
 
 /**
  * Helper to create JWT for diagnostics user (for mobile app login/registration)
@@ -18,7 +18,23 @@ function createDiagnosticsToken(user) {
       userType: "diagnostics",
     },
   };
-  return jwt.sign(payload, process.env.JWT_SECRET); // No expiry - valid until logout
+  return signToken(payload, {
+    expiresIn: process.env.PATIENT_JWT_EXPIRES_IN || "30d",
+  });
+}
+
+/**
+ * The phone-number login below has NO real OTP: send-otp returns the code in
+ * the response and the /phone routes issue a token for any phone number. That
+ * is account takeover for anyone who knows a patient's number, so these routes
+ * are disabled unless ENABLE_INSECURE_PATIENT_PHONE_LOGIN=true (development
+ * only). Replace with an SMS/WhatsApp OTP provider before enabling in production.
+ */
+function requireInsecurePhoneLoginEnabled(req, res, next) {
+  if (process.env.ENABLE_INSECURE_PATIENT_PHONE_LOGIN === "true" && process.env.NODE_ENV !== "production") {
+    return next();
+  }
+  return res.status(403).json({ message: "Phone login is not available" });
 }
 
 // ========== PUBLIC ROUTES (no auth - for login/registration flow) ==========
@@ -26,7 +42,7 @@ function createDiagnosticsToken(user) {
 // Uses tenantDbFromQuery to get hospitalId from query param or body
 
 // @route   POST api/diagnostics-users/send-otp
-router.post("/send-otp", tenantDbFromQuery, async (req, res) => {
+router.post("/send-otp", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, async (req, res) => {
   try {
     const { phoneNumber } = req.body;
 
@@ -46,7 +62,7 @@ router.post("/send-otp", tenantDbFromQuery, async (req, res) => {
 });
 
 // @route   POST api/diagnostics-users/verify-otp
-router.post("/verify-otp", tenantDbFromQuery, async (req, res) => {
+router.post("/verify-otp", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, async (req, res) => {
   try {
     const { phoneNumber, otp } = req.body;
 
@@ -91,7 +107,7 @@ router.post("/verify-otp", tenantDbFromQuery, async (req, res) => {
 });
 
 // @route   GET api/diagnostics-users/phone/:phoneNumber
-router.get("/phone/:phoneNumber", tenantDbFromQuery, async (req, res) => {
+router.get("/phone/:phoneNumber", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, async (req, res) => {
   try {
     const DiagnosticsUser = req.tenantDb.model("DiagnosticsUser");
     const query = { phone: req.params.phoneNumber };
@@ -109,7 +125,7 @@ router.get("/phone/:phoneNumber", tenantDbFromQuery, async (req, res) => {
 });
 
 // @route   POST api/diagnostics-users/phone
-router.post("/phone", tenantDbFromQuery, async (req, res) => {
+router.post("/phone", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, async (req, res) => {
   try {
     const DiagnosticsUser = req.tenantDb.model("DiagnosticsUser");
     const { phone, ...userData } = req.body;
@@ -143,7 +159,7 @@ router.post("/phone", tenantDbFromQuery, async (req, res) => {
 });
 
 // @route   PUT api/diagnostics-users/phone/:phoneNumber
-router.put("/phone/:phoneNumber", tenantDbFromQuery, async (req, res) => {
+router.put("/phone/:phoneNumber", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, async (req, res) => {
   try {
     const DiagnosticsUser = req.tenantDb.model("DiagnosticsUser");
     const query = { phone: req.params.phoneNumber };

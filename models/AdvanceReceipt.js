@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const advanceReceiptSchema = new mongoose.Schema(
   {
@@ -44,5 +45,8 @@ const advanceReceiptSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Optional branch (location); records without one belong to the main branch.
+advanceReceiptSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("AdvanceReceipt", advanceReceiptSchema);

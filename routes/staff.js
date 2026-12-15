@@ -14,8 +14,47 @@ const {
   canManageTargetRole,
 } = require("../config/rolePermissions");
 const { writeAuditLog } = require("../utils/auditLog");
+const {
+  normalizeBranchIdsInput,
+  invalidateStaffBranches,
+} = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "staff", useAuth: "flexible" });
+
+// Deactivating / deleting staff must revoke their sessions promptly.
+router.use((req, res, next) => {
+  if (req.method !== "GET") {
+    res.on("finish", () => {
+      require("../middleware/auth").clearStaffStatusCache();
+      invalidateStaffBranches();
+    });
+  }
+  next();
+});
+
+// Branch assignment: optional `branchIds` must reference this hospital's branches.
+router.use(async (req, res, next) => {
+  if (
+    !["POST", "PUT"].includes(req.method) ||
+    !req.body ||
+    !Object.prototype.hasOwnProperty.call(req.body, "branchIds")
+  ) {
+    return next();
+  }
+  try {
+    const result = await normalizeBranchIdsInput(
+      req.tenantDb,
+      req.hospitalId,
+      req.body.branchIds,
+    );
+    if (!result.ok) return res.status(400).json({ message: result.message });
+    req.body.branchIds = result.value;
+    return next();
+  } catch (error) {
+    console.error("Error validating staff branches:", error);
+    return res.status(500).json({ message: "Error validating branches" });
+  }
+});
 
 const ROLE_MODULE_REQUIREMENTS = {
   Doctor: "clinical",

@@ -25,6 +25,8 @@ async function extractSubdomain(req, res, next) {
       "www",
       "admin",
       "localhost",
+      // Shared patient-link domain (go.docmynd.com) — never a hospital code
+      "go",
     ];
 
     // Helper function to extract subdomain from hostname

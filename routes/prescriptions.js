@@ -1,9 +1,10 @@
 const express = require("express");
+const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
 const { localYmd } = require("../utils/localDate");
-const { getTenantConnection } = require("../utils/tenantDb");
+const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
 const Hospital = require("../models/Hospital");
 const {
   createPrescriptionToken,
@@ -14,6 +15,7 @@ const {
   mapWhatsAppHttpError,
 } = require("../utils/whatsappCloud");
 const { isClinicalMode } = require("../utils/clinicalMode");
+const { buildPublicViewUrl } = require("../utils/publicLinks");
 const {
   normalizeId,
   assertPrescriptionIdAvailable,
@@ -543,6 +545,7 @@ router.get("/queue", async (req, res) => {
     const skip = (pageNum - 1) * limitNum;
 
     const andConditions = [{ hospitalId: req.hospitalId }];
+    if (hasBranch(req)) andConditions.push(branchFilter(req));
 
     const dateRange = buildDateStringRange(fromDate, toDate);
     if (dateRange) {
@@ -921,6 +924,7 @@ router.get("/", async (req, res) => {
     const { status, doctorId, date, limit = 50, skip = 0 } = req.query;
 
     const filter = { hospitalId: req.hospitalId };
+    applyBranchFilter(req, filter);
     if (status) filter.pharmacyStatus = status;
     if (doctorId) filter.doctorId = doctorId;
     if (date) filter.date = date;
@@ -1425,8 +1429,7 @@ router.post("/:patientId/:prescriptionId/send-whatsapp", async (req, res) => {
       prescriptionId,
     });
 
-    const cleanBase = String(viewBaseUrl).replace(/\/+$/, "");
-    const viewUrl = `${cleanBase}/view/prescription/${token}`;
+    const viewUrl = buildPublicViewUrl("prescription", token, viewBaseUrl);
 
     const result = await sendPrescriptionWhatsApp({
       phone: patient.phone,

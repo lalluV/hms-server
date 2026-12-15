@@ -1,5 +1,5 @@
 /**
- * Shared helpers for Healeka AI prescription create / update / reuse.
+ * Shared helpers for DocMynd AI prescription create / update / reuse.
  */
 
 const MEDICINE_ALIASES = {
@@ -499,9 +499,9 @@ function buildOpMedicine(med, pharmacyData, actorName) {
     history: [
       {
         action: "Added",
-        user: actorName || "Healeka AI",
+        user: actorName || "DocMynd AI",
         timestamp: new Date().toISOString(),
-        details: "Added via Healeka AI",
+        details: "Added via DocMynd AI",
       },
     ],
   };
@@ -575,9 +575,9 @@ function applyStopMedicines(existing = [], stopList = [], actorName) {
         ...(med.history || []),
         {
           action: "Stopped",
-          user: actorName || "Healeka AI",
+          user: actorName || "DocMynd AI",
           timestamp: now,
-          details: "Stopped via Healeka AI",
+          details: "Stopped via DocMynd AI",
           changes: { isActive: false },
         },
       ],
@@ -670,7 +670,7 @@ function buildGapComposeDraft(gap, { UMRNo, prescriptionId, patientName } = {}) 
 }
 
 /**
- * After create/update, list what's still missing so Healeka can nudge the doctor.
+ * After create/update, list what's still missing so DocMynd can nudge the doctor.
  * Returns prioritized gaps with chip labels (compose drafts built by caller).
  */
 function analyzePrescriptionGaps(rx = {}) {
@@ -800,8 +800,8 @@ function buildVitalsEntry(vitalsInput = {}, actorName) {
     time: new Date().toISOString(),
     modifiedBy: [
       {
-        user: actorName || "Healeka AI",
-        type: "Healeka AI",
+        user: actorName || "DocMynd AI",
+        type: "DocMynd AI",
         modifiedTime: new Date().toISOString(),
       },
     ],
