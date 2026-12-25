@@ -103,7 +103,7 @@ const TEMPLATE_CATALOG = {
     envKey: "WHATSAPP_TEMPLATE_APPROVAL",
     defaultName: "approval_request",
     defaultLanguage: "en",
-    /** body: doctor, hospital — opens the hospital's app, which asks for the login */
+    /** body: doctor, patient, IP number, hospital — opens the hospital's app, which asks for the login */
     hasUrlButton: true,
   },
 };

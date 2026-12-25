@@ -284,7 +284,7 @@ router.post("/:kind/:id/send-to", action("It was not sent.", async (req, opened)
     const { doctor, assignedTo } = await chooseSigner(req.tenantDb, req.hospitalId, paper.stay, { doctorId, reason });
     const meta = { ...paper.meta, ...request(assignedTo) };
     const doc = await save(paper, { dischargeSummaryMeta: meta });
-    const told = await tellDoctor({ hospitalId: req.hospitalId, doctor, kind: "discharge", id: req.params.id, requestId: meta.requestId });
+    const told = await tellDoctor({ db: req.tenantDb, hospitalId: req.hospitalId, doctor, kind: "discharge", id: req.params.id, requestId: meta.requestId });
     return { status: "pending_approval", meta: doc.dischargeSummaryMeta, updatedAt: doc.updatedAt, told, log: { action: `Sent to ${assignedTo.name}`, detail: assignedTo.reason } };
   }
   need(me, ["Doctor", "MO", ...LAB]);

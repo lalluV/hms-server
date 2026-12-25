@@ -255,6 +255,7 @@ app.use("/api/certificates", require("./routes/certificates"));
 app.use("/api/activity-logs", require("./routes/activityLogs"));
 app.use("/api/commissions", require("./routes/commissions"));
 app.use("/api/hospitals", require("./routes/hospitals"));
+app.use("/api/leads", require("./routes/leads"));
 app.use("/api/master-medicines", require("./routes/masterMedicines"));
 app.use("/api/master-parameters", require("./routes/masterParameters"));
 app.use("/api/master-diagnostics", require("./routes/masterDiagnostics"));

@@ -610,7 +610,7 @@ router.post("/:umrNo", async (req, res) => {
     if (!draft) return res.status(409).json(conflict);
 
     const told = sendTo && resolved
-      ? await tellDoctor({ hospitalId, doctor: sendTo, kind: "discharge", id: String(resolved), requestId: payload.dischargeSummaryMeta.requestId })
+      ? await tellDoctor({ db: req.tenantDb, hospitalId, doctor: sendTo, kind: "discharge", id: String(resolved), requestId: payload.dischargeSummaryMeta.requestId })
       : false;
     return res.json({ success: true, draft, told });
   } catch (error) {

@@ -64,7 +64,8 @@ test("discharge: sent, taken back, sent to another doctor, sent back, signed and
   const first = await send(a, "MO"); assert.equal(first.status, 200, JSON.stringify(first.body)); assert.equal(first.body.told, true);
   const meta = first.body.draft.dischargeSummaryMeta; assert.equal(meta.assignedTo.name, "Dr Rao"); assert.equal(meta.preparedBy.name, "MO hosp-a");
   const message = sent.at(-1); assert.equal(message.to, "919111111111"); assert.equal(message.template.name, "approval_request");
-  assert.ok(!JSON.stringify(message).includes("Synthetic Sign") && !/Angina/.test(JSON.stringify(message)), "no patient name or illness");
+  assert.deepEqual(message.template.components[0].parameters.map((p) => p.text), ["Dr Rao", a.patientName, a.ipNumber, A.h.name], "whose paper it is");
+  assert.ok(!/Angina/.test(JSON.stringify(message)), "never the illness");
   assert.equal(message.template.components[1].parameters[0].text, `hosp-a~discharge~${id}~${meta.requestId}`);
   assert.ok(await inBox("Rao", id, "discharge")); assert.equal((await open("discharge", id, "Rao", meta.requestId)).canApprove, true);
 

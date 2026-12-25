@@ -33,7 +33,9 @@ test("every address needs a sign-in, except the public ones", async () => {
   const open = /\/public\/|\/auth\/(login|register|tenant-info)|autocomplete|diagnostics-users\/(phone|send-otp|verify-otp)/;
   const url = (e) => e.url.replace(/:(\w+)\??/g, "64b000000000000000000001").replace(/\*\w+/g, "x");
   const leaks = [];
-  const all = endpoints(SRV).filter((e) => !open.test(e.url));
+  // The docmynd.com trial form posts here without a login. Reading and changing leads stays closed.
+  const leadForm = (e) => e.method === "POST" && /^\/api\/leads\/?$/.test(e.url);
+  const all = endpoints(SRV).filter((e) => !open.test(e.url) && !leadForm(e));
   // A few at a time: hundreds of connections at once are reset by the computer.
   for (let i = 0; i < all.length; i += 25) await Promise.all(all.slice(i, i + 25).map(async (e) => {
     const r = await A.call(e.method, url(e), ["GET", "DELETE"].includes(e.method) ? undefined : {}, { token: null });
