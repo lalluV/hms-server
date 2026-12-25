@@ -126,6 +126,19 @@ async function hospitalForBranch(hospital, db, branchId) {
   };
 }
 
+/** The hospital stamp for a paper of this branch: its own, else the one for every branch. */
+async function hospitalStampFor(db, hospitalId, branchId) {
+  const { getHospitalBranches } = require("./branchScope");
+  const [stamps, branches] = await Promise.all([
+    db.model("Stamp").find({ hospitalId, category: "hospital", isActive: true }).sort({ createdAt: -1 }).lean(),
+    getHospitalBranches(db, hospitalId),
+  ]).catch(() => [[], []]);
+  // A record from before branches belongs to Main.
+  const branch = String(branchId || branches.find((b) => b.isDefault)?._id || "");
+  const stamp = stamps.find((s) => s.forBranch && String(s.forBranch) === branch) || stamps.find((s) => !s.forBranch);
+  return stamp ? { imageUrl: stamp.imageUrl, name: stamp.name } : null;
+}
+
 /** The branch where the patient of this summary stayed. */
 async function stayBranch(db, summary) {
   if (!summary?.admissionId) return null;
@@ -133,4 +146,4 @@ async function stayBranch(db, summary) {
   return stay?.branchId || null;
 }
 
-module.exports = { checkHospitalDetails, hospitalForBranch, hospitalProfile, isWebLink, stayBranch, phonesOf, PROFILE_FIELDS };
+module.exports = { checkHospitalDetails, hospitalForBranch, hospitalProfile, hospitalStampFor, isWebLink, stayBranch, phonesOf, PROFILE_FIELDS };

@@ -3,6 +3,7 @@ const router = express.Router();
 const { byIdOr } = require("../utils/reference");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
 const { handle, refuse } = require("../utils/routeHelpers");
+const { getHospitalBranches } = require("../utils/branchScope");
 const { escapeRegex } = require("../utils/text");
 const { isWebLink } = require("../utils/hospitalDetails");
 const { staffName } = require("../utils/staffName");
@@ -23,7 +24,7 @@ async function readStamp(req, current = null) {
   const out = {};
   const errors = {};
   const has = (key) => !current || body[key] !== undefined;
-  const same = (key) => current && text(body[key]) === text(current[key]);
+  const same = (key) => current && text(body[key]) === String(current[key] ?? "").trim();
   if (has("name")) {
     out.name = text(body.name);
     if (!out.name) errors.name = "Enter a name for the stamp";
@@ -45,6 +46,13 @@ async function readStamp(req, current = null) {
   if (body.isActive !== undefined) {
     if (typeof body.isActive === "boolean") out.isActive = body.isActive;
     else errors.isActive = "Choose on or off";
+  }
+  if (body.forBranch !== undefined) {
+    out.forBranch = text(body.forBranch) || null;
+    if (out.forBranch && !same("forBranch")) {
+      const branches = await getHospitalBranches(req.tenantDb, req.hospitalId);
+      if (!branches.some((b) => String(b._id) === out.forBranch)) errors.forBranch = "Choose a branch from the list";
+    }
   }
   if (Object.keys(errors).length) throw refuse(400, Object.values(errors).join(". "), { errors });
   if (out.name && !same("name")) {

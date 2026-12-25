@@ -1,7 +1,7 @@
 const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
 const { reportSigner } = require("../utils/reportSigner");
-const { hospitalForBranch } = require("../utils/hospitalDetails");
+const { hospitalForBranch, hospitalStampFor } = require("../utils/hospitalDetails");
 const { writeAuditLog } = require("../utils/auditLog");
 const { REPORT_DEPT_REGEX } = require("../utils/reportDepartments");
 const router = express.Router();
@@ -281,52 +281,23 @@ router.get("/public/:token", async (req, res) => {
       .select("name address city state zipCode phone logoUrl")
       .lean();
 
-    const Stamp = connection.model("Stamp");
-
-    const stampsPromise = Stamp.find({ hospitalId: hospitalObjectId, isActive: true })
-      .sort({ createdAt: -1 })
-      .lean()
-      .catch(() => []);
-
     const radiologyOnly = hasRadiologyReports && !hasLabResults;
     const reportItems = (hydrated?.items || []).filter((item) => isRadiologyItem(item) === radiologyOnly);
     const signerPromise = reportSigner(
       connection, hospitalObjectId, receipt, reportItems, radiologyOnly ? "Radiology Technician" : "Lab Incharge",
     );
 
-    const [hospital, stamps, signer] = await Promise.all([
+    const [hospital, hospitalStamp, signer] = await Promise.all([
       hospitalPromise.then((row) => hospitalForBranch(row, connection, receipt.branchId)),
-      stampsPromise,
+      hospitalStampFor(connection, hospitalObjectId, receipt.branchId),
       signerPromise,
     ]);
-
-    const stampDepartment = radiologyOnly ? "Radiology" : "Laboratory";
-    const activeStamps = (stamps || []).filter((s) => s.isActive !== false);
-    const departmentStamp =
-      activeStamps.find(
-        (s) =>
-          s.department === stampDepartment &&
-          (s.category === "department" || !s.category),
-      ) ||
-      activeStamps.find((s) => s.department === stampDepartment) ||
-      null;
-
-    const hospitalStamp =
-      activeStamps.find((s) => s.category === "hospital") || null;
 
     return res.json({
       hospital: buildPublicHospital(hospital),
       receipt: publicReceipt,
-      departmentStamp: departmentStamp
-        ? { imageUrl: departmentStamp.imageUrl, name: departmentStamp.name }
-        : null,
-      hospitalStamp: hospitalStamp
-        ? { imageUrl: hospitalStamp.imageUrl, name: hospitalStamp.name }
-        : null,
+      hospitalStamp,
       ...signer,
-      departmentStampLabel: radiologyOnly
-        ? "Radiology Stamp"
-        : "Laboratory Stamp",
     });
   } catch (error) {
     console.error("Public lab report view error:", error);

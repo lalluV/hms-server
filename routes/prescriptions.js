@@ -1,6 +1,6 @@
 const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
-const { hospitalForBranch, stayBranch } = require("../utils/hospitalDetails");
+const { hospitalForBranch, hospitalStampFor, stayBranch } = require("../utils/hospitalDetails");
 const { visitEditRefusal, isAdmin } = require("../utils/recordAccess");
 const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 const mongoose = require("mongoose");
@@ -422,16 +422,10 @@ router.get("/public/:token", async (req, res) => {
       .select("name address city state zipCode phone logoUrl")
       .lean();
 
-    const Stamp = connection.model("Stamp");
-    const stampsPromise = Stamp.find({ hospitalId: hospitalObjectId, isActive: true })
-      .sort({ createdAt: -1 })
-      .lean()
-      .catch(() => []);
-
-    const [doctorDoc, hospital, stamps] = await Promise.all([
+    const [doctorDoc, hospital, hospitalStamp] = await Promise.all([
       doctorPromise,
       hospitalPromise,
-      stampsPromise,
+      hospitalStampFor(connection, hospitalObjectId, prescription.branchId),
     ]);
 
     const doctor = doctorDoc
@@ -443,33 +437,12 @@ router.get("/public/:token", async (req, res) => {
         }
       : null;
 
-    const activeStamps = (stamps || []).filter((s) => s.isActive !== false);
-    // StampManagement has no OPD/Consultation dept — use General when present
-    const departmentStamp =
-      activeStamps.find(
-        (s) =>
-          ["General", "OPD", "Consultation"].includes(s.department) &&
-          s.category === "department",
-      ) ||
-      activeStamps.find((s) =>
-        ["General", "OPD", "Consultation"].includes(s.department),
-      ) ||
-      null;
-
-    const hospitalStamp =
-      activeStamps.find((s) => s.category === "hospital") || null;
-
     return res.json({
       hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, prescription.branchId)),
       doctor,
       patient: buildPublicPatient(patientDoc),
       prescription: buildPublicPrescription(prescription),
-      departmentStamp: departmentStamp
-        ? { imageUrl: departmentStamp.imageUrl, name: departmentStamp.name }
-        : null,
-      hospitalStamp: hospitalStamp
-        ? { imageUrl: hospitalStamp.imageUrl, name: hospitalStamp.name }
-        : null,
+      hospitalStamp,
     });
   } catch (error) {
     console.error("Public prescription view error:", error);

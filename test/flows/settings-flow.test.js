@@ -88,6 +88,27 @@ test("stamps: checked, one name each, kept inside the hospital, only for admins 
   assert.deepEqual((await logs("Stamp")).map((r) => r.action).reverse(), ["Stamp added", "Stamp changed", "Stamp turned off", "Stamp turned off", "Stamp added", "Stamp deleted"]);
 });
 
+test("a branch prints its own stamp, and the other branches the shared one", async () => {
+  const { hospitalStampFor } = require("../../utils/hospitalDetails");
+  const branch = (await A.hmsAdmin("POST", "/api/branches", { name: "Stamp branch", code: "STB" })).body;
+  const seal = (name, forBranch) => A.post("/api/stamps", { name, department: "General", category: "hospital", imageUrl: `https://files.example.test/${name}.png`, forBranch });
+  assert.equal((await seal("lost", "6b0000000000000000000000")).status, 400);
+  assert.equal((await seal("lost", { $ne: 1 })).body.forBranch ?? null, null);
+  await M("Stamp").deleteMany({});
+  const on = async (id) => (await hospitalStampFor(A.db, A.h._id, id))?.name ?? null;
+  const own = await seal("own", branch._id);
+  assert.equal(own.status, 201, JSON.stringify(own.body));
+  assert.deepEqual([await on(branch._id), await on(null)], ["own", null], "never another branch's stamp");
+  await seal("shared", "");
+  assert.deepEqual([await on(branch._id), await on(null)], ["own", "shared"]);
+  await A.put(`/api/stamps/${own.body._id}/toggle`, { isActive: false });
+  assert.equal(await on(branch._id), "shared");
+  await A.put(`/api/stamps/${own.body._id}`, { forBranch: "" });
+  assert.equal((await M("Stamp").findById(own.body._id).lean()).forBranch, null);
+  await M("Stamp").deleteMany({});
+  assert.equal((await A.hmsAdmin("DELETE", `/api/branches/${branch._id}`)).status, 200);
+});
+
 test("branches: one name, real phone, and not closed while people depend on it", async () => {
   const north = await A.hmsAdmin("POST", "/api/branches", { name: "North  Clinic", code: "north", phone: "9876543210", address: "2 North Road, Kadapa" });
   assert.equal(north.status, 201);
