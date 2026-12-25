@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   formatMedicinePrintName as title, getMedicineHowToTake as how, getMedicineForm as form,
-  isInsulinMedicine as insulin, withMedicineName, withMedicineType, getQuantityWord as word,
+  isInsulinMedicine as insulin, withMedicineName, withMedicineType, getQuantityWord as word, needsInjectionUnit as asks, dosagesFromEditedLine as edited,
 } from "../../../hms/src/helpers/prescriptionDose.js";
 const night = (amount, extra = {}) => [{ time: "Night", amount, ...extra }];
 const med = (name, type, amount, extra = {}) => ({ name, type, dosages: night(amount), duration: "5 days", ...extra });
@@ -46,4 +46,17 @@ assert.equal(word(med("Inj Lantus", "Tablet", 14, { quantity: "70" })), "units",
 assert.equal(word(med("Inj Lantus", "Injection", 14, { quantity: "1" })), "Injection");
 assert.equal(word(med("Metformin", "Tablet", 1, { quantity: "5" })), "Tablet");
 assert.equal(word(med("Metformin", "", 1, { quantity: "5" })), "");
+const enox = (extra = {}) => med("Inj Enoxaparin", "Injection", 40, extra);
+assert.equal(how(enox()), "Inject 40 at night after food for 5 days", "a unit was guessed");
+assert.equal(how({ ...enox(), dosages: night(40, { unit: "mg" }) }), "Inject 40 mg at night after food for 5 days");
+assert.equal(asks(enox()), true);
+assert.equal(asks({ ...enox(), dosages: night(40, { unit: "mg" }) }), false);
+assert.equal(asks(enox({ patientDirections: "Inject 40 mg at night after food for 5 days" })), false);
+assert.equal(asks(med("Inj Lantus", "Injection", 14)), false);
+assert.equal(asks(med("Inj Monocef", "Injection", 1)), false);
+assert.equal(asks(med("Metformin", "Tablet", 5)), false);
+const box = (text, now) => edited(text, "", now).map((d) => [d.time, d.amount, d.beforeFood]);
+assert.deepEqual(box("Inject 40 mg at night after food for 5 days", night(40)), [["Night", 40, false]], "writing the unit reset the dose");
+assert.deepEqual(box("Take ½ tablet at night", night(0.5, { beforeFood: true })), [["Night", 0.5, true]]);
+assert.deepEqual(box("Inject 4 mg at night after food for 5 days", night(40)), [["Night", 1, false]]);
 console.log("medicine form: all checks passed");
