@@ -1,3 +1,4 @@
+const { rangeStart, rangeEnd } = require("../utils/localDate");
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
@@ -15,22 +16,6 @@ router.get("/", async (req, res) => {
   }
 });
 
-// Get indent by ID
-router.get("/:id", async (req, res) => {
-  try {
-    const IndentStore = req.tenantDb.model("IndentStore");
-    const indent = await IndentStore.findOne({
-      _id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!indent) {
-      return res.status(404).json({ message: "Indent not found" });
-    }
-    res.json(indent);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
 
 // Create indent
 router.post("/", async (req, res) => {
@@ -48,9 +33,11 @@ router.post("/", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const IndentStore = req.tenantDb.model("IndentStore");
+    // Whose request it is never changes.
+    const { _id, hospitalId, indentId, patientId, ...changes } = req.body || {};
     const indent = await IndentStore.findOneAndUpdate(
       { indentId: req.params.id, hospitalId: req.hospitalId },
-      req.body,
+      changes,
       { new: true }
     );
     if (!indent) {
@@ -113,14 +100,34 @@ router.get("/date-range", async (req, res) => {
   try {
     const IndentStore = req.tenantDb.model("IndentStore");
     const { startDate, endDate } = req.query;
+    if ([startDate, endDate].some((d) => Number.isNaN(Date.parse(d)))) {
+      return res.status(400).json({ message: "Choose a valid start and end date" });
+    }
     const indents = await IndentStore.find({
       createdAt: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
+        $gte: rangeStart(startDate),
+        $lte: rangeEnd(endDate),
       },
       hospitalId: req.hospitalId,
     });
     res.json(indents);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Get indent by ID
+router.get("/:id", async (req, res) => {
+  try {
+    const IndentStore = req.tenantDb.model("IndentStore");
+    const indent = await IndentStore.findOne({
+      _id: req.params.id,
+      hospitalId: req.hospitalId,
+    });
+    if (!indent) {
+      return res.status(404).json({ message: "Indent not found" });
+    }
+    res.json(indent);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

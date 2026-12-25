@@ -39,7 +39,7 @@ JSON SCHEMA:
       "packSize": 10,
       "purcRate": 100.00,
       "mrp": 130.00,
-      "gstPercent": 12,
+      "gstPercent": 5,
       "discount": 0
     }
   ]
@@ -174,15 +174,17 @@ async function processParsedInvoice(parsedData, hospitalId) {
     }
   }
 
-  const invoiceDate = invoiceInfo.invoiceDate
-    ? dayjs(invoiceInfo.invoiceDate).isValid()
+  // What could not be read stays blank for a person to fill in.
+  const invoiceDate =
+    invoiceInfo.invoiceDate && dayjs(invoiceInfo.invoiceDate).isValid()
       ? dayjs(invoiceInfo.invoiceDate).format("YYYY-MM-DD")
-      : dayjs().format("YYYY-MM-DD")
-    : dayjs().format("YYYY-MM-DD");
+      : "";
 
   const dueDate = invoiceInfo.dueDate && dayjs(invoiceInfo.dueDate).isValid()
     ? dayjs(invoiceInfo.dueDate).format("YYYY-MM-DD")
-    : dayjs(invoiceDate).add(30, "day").format("YYYY-MM-DD");
+    : invoiceDate
+      ? dayjs(invoiceDate).add(30, "day").format("YYYY-MM-DD")
+      : "";
 
   const invoiceData = {
     vendorId: matchedVendor?._id?.toString() || "",
@@ -191,7 +193,7 @@ async function processParsedInvoice(parsedData, hospitalId) {
     GST: matchedVendor?.gstin || vendorInfo.gst || "",
     address: matchedVendor?.address || vendorInfo.address || "",
     DLNo: vendorInfo.dlNo || "",
-    invoiceNo: invoiceInfo.invoiceNo || `INV-${Date.now()}`,
+    invoiceNo: invoiceInfo.invoiceNo || "",
     invoiceDate,
     dueDate,
     invoiceValue: Number(invoiceInfo.invoiceValue) || 0,
@@ -215,20 +217,31 @@ async function processParsedInvoice(parsedData, hospitalId) {
     const packSize = Math.max(1, Number(item.packSize) || 10);
     const totalQty = (qtyApproved + freeItems) * packSize;
 
-    const purcRate = Math.max(0, Number(item.purcRate) || 0);
-    const saleRate = Math.max(purcRate, Number(item.mrp) || Math.round(purcRate * 1.25));
+    const packRate = Math.max(0, Number(item.purcRate) || 0);
+    // Never invented: an unreadable MRP or GST stays null for a person to fill.
+    const printedMrp = Number(item.mrp) > 0 ? Number(item.mrp) : null;
 
-    const unitRate = packSize > 0 ? purcRate / packSize : purcRate;
-    const unitMRP = packSize > 0 ? saleRate / packSize : saleRate;
+    // As in manual entry: unitRate/unitMRP are per pack, purcRate/saleRate per piece.
+    const unitRate = packRate;
+    const unitMRP = printedMrp;
+    const perPiece = (value) =>
+      value === null ? null : Number((value / packSize).toFixed(2));
+    const purcRate = perPiece(unitRate);
+    const saleRate = perPiece(unitMRP);
 
-    const gstVal = Number(item.gstPercent) || 12;
-    const purcTax = `${gstVal}%`;
-    const purcAmt = Math.round(qtyApproved * purcRate * 100) / 100;
-    const saleAmt = Math.round((qtyApproved + freeItems) * saleRate * 100) / 100;
+    const gstKnown =
+      item.gstPercent !== null &&
+      item.gstPercent !== undefined &&
+      item.gstPercent !== "" &&
+      Number.isFinite(Number(item.gstPercent));
+    const gstVal = gstKnown ? Number(item.gstPercent) : 0;
+    const purcTax = gstKnown ? `${gstVal}%` : "";
+    const grossAmt = Math.round(qtyApproved * unitRate * 100) / 100;
+    const saleAmt = Math.round((qtyApproved + freeItems) * unitMRP * 100) / 100;
 
     const discountPercent = Number(item.discount) || 0;
-    const discountAmount = Math.round(purcAmt * (discountPercent / 100) * 100) / 100;
-    const afterDiscountAmount = purcAmt - discountAmount;
+    const discountAmount = Math.round(grossAmt * (discountPercent / 100) * 100) / 100;
+    const afterDiscountAmount = grossAmt - discountAmount;
 
     const cgst = gstVal / 2;
     const sgst = gstVal / 2;
@@ -237,17 +250,23 @@ async function processParsedInvoice(parsedData, hospitalId) {
     const cgstAmount = Math.round((purcTaxAmt / 2) * 100) / 100;
     const sgstAmount = Math.round((purcTaxAmt / 2) * 100) / 100;
 
-    const unitPurcValue = totalQty > 0 ? (afterDiscountAmount + purcTaxAmt) / totalQty : 0;
-    const margin = saleAmt > purcAmt ? Math.round(((saleAmt - purcAmt) / saleAmt) * 100) : 20;
-    const marginAmount = Math.max(0, saleAmt - purcAmt);
+    // Scanned rates are before GST, so the line amount adds it.
+    const purcAmt = Math.round((afterDiscountAmount + purcTaxAmt) * 100) / 100;
+    const unitPurcValue = totalQty > 0 ? Number((purcAmt / totalQty).toFixed(2)) : 0;
+    const marginAmount = saleAmt ? Math.round((saleAmt - purcAmt) * 100) / 100 : 0;
+    const margin = saleAmt ? Math.round((marginAmount / saleAmt) * 100) : 0;
 
-    // Normalize expiry date (e.g. ensure valid date or fallback 2 years out)
-    let expiryDate = item.expiryDate;
-    if (!expiryDate || !dayjs(expiryDate).isValid()) {
-      expiryDate = dayjs().add(2, "year").endOf("month").format("YYYY-MM-DD");
-    } else {
-      expiryDate = dayjs(expiryDate).format("YYYY-MM-DD");
-    }
+    const expiryDate =
+      item.expiryDate && dayjs(item.expiryDate).isValid()
+        ? dayjs(item.expiryDate).format("YYYY-MM-DD")
+        : null;
+    const batchNo = String(item.batchNo || "").trim() || null;
+    const needsReview = [
+      !batchNo && "batch",
+      !expiryDate && "expiry",
+      !printedMrp && "MRP",
+      !gstKnown && "GST",
+    ].filter(Boolean);
 
     // Try finding in MasterMedicine
     let matchedMaster = null;
@@ -278,8 +297,9 @@ async function processParsedInvoice(parsedData, hospitalId) {
       itemId,
       itemDesc: matchedMaster?.description || rawDesc,
       hsnCode,
-      batchNo: item.batchNo || `BAT-${Date.now().toString().slice(-4)}`,
+      batchNo,
       expiryDate,
+      needsReview,
       manufactureDate: item.manufactureDate || null,
       quantityApproved: qtyApproved,
       packSize,
@@ -291,7 +311,7 @@ async function processParsedInvoice(parsedData, hospitalId) {
       purcTax,
       purcTaxValue: gstVal,
       discount: discountPercent,
-      purchaseUnitRate: unitRate,
+      purchaseUnitRate: Number((purcAmt / qtyApproved).toFixed(2)),
       cgst,
       sgst,
       igst,
@@ -312,7 +332,7 @@ async function processParsedInvoice(parsedData, hospitalId) {
   }
 
   // Calculate grand cart total
-  const calculatedCartTotal = processedItems.reduce((acc, it) => acc + (it.purcAmt + it.purcTaxAmt), 0);
+  const calculatedCartTotal = processedItems.reduce((acc, it) => acc + it.purcAmt, 0);
   if (!invoiceData.invoiceValue || invoiceData.invoiceValue === 0) {
     invoiceData.invoiceValue = Math.round(calculatedCartTotal);
   }

@@ -61,8 +61,6 @@ const planEntitlements = {
   enterprise: { modules: { ...enterpriseModules }, limits: {} },
 };
 
-const MODULE_KEYS = Object.keys(planEntitlements.basic.modules);
-
 /**
  * @param {string} plan
  * @returns {{ modules: Record<string, boolean>, limits: Record<string, number> }}
@@ -83,8 +81,6 @@ function getPlanConfig(plan) {
 }
 
 module.exports = {
-  planEntitlements,
   getPlanConfig,
-  MODULE_KEYS,
   DEFAULT_PLAN: "pro",
 };

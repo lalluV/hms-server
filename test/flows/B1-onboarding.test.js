@@ -1,0 +1,24 @@
+// Batch B1. Asserts CORRECT behaviour; a failure demonstrates the finding in the title. No seeded password is printed.
+const test = require("node:test"); const assert = require("node:assert/strict"); const { boot } = require("./harness");
+let S, admin; test.before(async () => { S = await boot(); const AU = S.mongoose.model("AdminUser"); const u = await AU.create({ name: "Synthetic Admin", email: "admin@example.test", userId: "synthadmin", username: "synthadmin", password: "x".repeat(20), role: "SuperAdmin", type: "SuperAdmin" }); admin = S.signToken({ adminUser: { id: u._id, email: u.email, role: "SuperAdmin", type: "SuperAdmin" } }); });
+test.after(() => S.stop()); const api = (m, u, b) => S.A.call(m, u, b, { token: admin }); const show = (l, v) => S.log("  #", l, JSON.stringify(v).slice(0, 500));
+const login = (code, userId, password) => fetch(S.base + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: `http://${code}.localhost:5173` }, body: JSON.stringify({ userId, password }) });
+test("B1-024 a newly created isolated hospital has no account with a password from the source code", async () => {
+  const r = await api("POST", "/api/hospitals", { name: "Synthetic New", code: "synth-new", tenancyMode: "isolated" }); show("create", [r.status, r.body.message]); assert.equal(r.status, 201);
+  const { PORTAL_STAFF_SEED } = require("../../config/portalStaffSeed"); const seed = PORTAL_STAFF_SEED.find((s) => s.type === "Admin"); const l = await login("synth-new", seed.userId, seed.password); const j = await l.json(); let list = null; if (j.token) list = (await S.A.call("GET", "/api/staff", undefined, { token: j.token })).status; show("demo Admin login, staff list with it", [l.status, list]); assert.notEqual(l.status, 200);
+});
+test("B1-025/026 shared to isolated migration keeps legacy fields and certificates", async () => {
+  const H = await S.makeHospital("mig-a", "shared"); const p = await H.post("/api/patients", { name: "Synthetic Mig", gender: "Male", age: "40", phone: "9000400001", patient_type: "OP" }); const umr = p.body.UMRNo || p.body.patient?.UMRNo;
+  await H.db.model("Patient").collection.updateOne({ UMRNo: umr, hospitalId: H.h._id }, { $set: { prescriptions: [{ prescriptionId: "OLD1", medicineData: [{ name: "LegacyDrug" }] }] } });
+  await H.db.model("Certificate").collection.insertOne({ hospitalId: H.h._id, UMRNo: umr, patientName: "Synthetic Mig", title: "Synthetic certificate" });
+  const r = await api("POST", `/api/hospitals/${H.id}/migrate-tenancy`, { targetMode: "isolated" }); const { getTenantConnection } = require("../../utils/tenantDb"); const iso = await getTenantConnection(H.id); const moved = await iso.collection(iso.model("Patient").collection.name).findOne({ UMRNo: umr });
+  const left = await H.db.model("Patient").collection.countDocuments({ hospitalId: H.h._id }); const certs = await iso.model("Certificate").collection.countDocuments({}); show("migrate, moved, legacy kept, source left, certificates in new db", [r.status, r.body.message, !!moved, !!moved?.prescriptions, left, certs]); assert.ok(moved); assert.ok(moved.prescriptions, "legacy prescriptions lost"); assert.equal(certs, 1);
+});
+test("B1-027 failed isolated to shared migration does not lock the hospital out", async () => {
+  const H = await S.makeHospital("mig-b", "isolated"); await H.db.model("Staff").collection.insertOne({ id: "hosp-a-Admin", userId: "hosp-a.admin", name: "Synthetic clash", type: "Admin", hospitalId: H.h._id, active: true });
+  const before = (await login("mig-b", "mig-b.admin", S.PASSWORD)).status; const r = await api("POST", `/api/hospitals/${H.id}/migrate-tenancy`, { targetMode: "shared" }); const after = (await login("mig-b", "mig-b.admin", S.PASSWORD)).status; const h = await S.Hospital.findById(H.id).lean(); show("before, migrate, after, mode, db status", [before, r.status, after, h.tenancyMode, h.databaseStatus]); assert.equal(after, 200);
+});
+test("B1-039 PUT hospital cannot flip tenancy mode without moving data", async () => {
+  const H = await S.makeHospital("flip-a", "shared"); await H.post("/api/patients", { name: "Synthetic Flip", gender: "Male", age: "40", phone: "9000500001", patient_type: "OP" }); const r = await api("PUT", `/api/hospitals/${H.id}`, { tenancyMode: "isolated" }); const h = await S.Hospital.findById(H.id).lean(); show("status, mode", [r.status, h.tenancyMode]); assert.equal(h.tenancyMode, "shared");
+});
+test("B1-010 staff on one hospital network are not blocked by their own successful logins", async () => { const st = []; for (let i = 0; i < 30; i++) { const r = S.ROLES[i % S.ROLES.length].replace(/\s/g, "").toLowerCase(); const code = i % 2 ? "hosp-a" : "hosp-b"; st.push((await login(code, `${code}.${r}`, S.PASSWORD)).status); } show("statuses", st); assert.ok(!st.includes(429)); });

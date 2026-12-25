@@ -88,6 +88,9 @@ const prescriptionSchema = new mongoose.Schema(
     // Follow-up Planning
     followUpDate: { type: String }, // YYYY-MM-DD
     followUpNotes: { type: String },
+
+    /** Set when the bill was cancelled before the doctor saw the patient. */
+    queueRemovedAt: { type: Date, default: null },
   },
   { strict: true, timestamps: true },
 );

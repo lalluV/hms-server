@@ -3,6 +3,7 @@ const flexibleAuth = require("../middleware/flexibleAuth");
 const tenantDb = require("../middleware/tenantDb");
 const branchContext = require("../middleware/branchContext");
 const { activityLogger } = require("../middleware/activityLogger");
+const apiAccess = require("../middleware/apiAccess");
 const { loadEntitlements, requireActiveSubscription, requireModule } = require("../middleware/entitlements");
 
 /**
@@ -16,6 +17,7 @@ function applyTenantEntitlements(router, options) {
   const { moduleKey, useAuth = "auth", includeTenantDb = true } = options;
   const authMiddleware = useAuth === "flexible" ? flexibleAuth : auth;
   router.use(authMiddleware);
+  router.use(apiAccess);
   router.use(loadEntitlements);
   router.use(requireActiveSubscription);
   router.use(requireModule(moduleKey));

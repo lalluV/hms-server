@@ -19,7 +19,7 @@ router.get("/", requirePermission("activity.read"), async (req, res) => {
     const search = text(req.query.search, 80);
     if (search) {
       const pattern = new RegExp(escapeRegex(search), "i");
-      query.$or = [{ umr: pattern }, { patientName: pattern }, { "actor.name": pattern }];
+      query.$or = [{ umr: pattern }, { patientName: pattern }, { "actor.name": pattern }, { detail: pattern }];
     }
     const range = {};
     for (const [key, op] of [["from", "$gte"], ["to", "$lte"]]) {

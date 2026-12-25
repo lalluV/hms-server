@@ -32,6 +32,7 @@ function normalizeGender(value) {
   const g = String(value || "").trim().toLowerCase();
   if (g === "male" || g === "m") return "Male";
   if (g === "female" || g === "f") return "Female";
+  if (g === "other" || g === "o") return "Other";
   return "";
 }
 
@@ -74,11 +75,6 @@ function checkPublicOpRateLimit(req) {
       (bucket.windowStart + RATE_WINDOW_MS - now) / 1000,
     ),
   };
-}
-
-/** Test helper — clears in-memory buckets between cases. */
-function resetPublicOpRateLimit() {
-  rateBuckets.clear();
 }
 
 function assertHospitalAllowsPublicOp(hospital) {
@@ -126,9 +122,8 @@ function validatePublicOpPayload(body = {}) {
   const email = String(body.email || "").trim();
   const street_address = String(body.street_address || "").trim();
   const city = String(body.city || "").trim();
-  const state = String(body.state || "Telangana").trim() || "Telangana";
-  const postal_code =
-    String(body.postal_code || "506002").trim() || "506002";
+  const state = String(body.state || "").trim();
+  const postal_code = String(body.postal_code || "").trim();
   const doctorId = String(body.doctorId || "").trim();
 
   if (!name) errors.name = "Full name is required";
@@ -192,7 +187,7 @@ function publicDoctorQuery(hospitalId) {
 async function listPublicConsultantDoctors(connection, hospitalId) {
   const Staff = connection.model("Staff");
   const doctors = await Staff.find(publicDoctorQuery(hospitalId))
-    .select("id name specialization")
+    .select("id name specialization branchIds")
     .sort({ name: 1 })
     .lean();
 
@@ -202,6 +197,7 @@ async function listPublicConsultantDoctors(connection, hospitalId) {
       id: String(doctor.id),
       name: String(doctor.name).trim(),
       specialization: String(doctor.specialization || "").trim(),
+      branchIds: (doctor.branchIds || []).map(String),
     }));
 }
 
@@ -253,6 +249,33 @@ async function createPublicOpVisit(connection, { hospitalId, patient, doctor }) 
   });
 }
 
+/**
+ * A returning patient who uses the link joins today's list for the doctor they
+ * chose, once. Returns the doctor's name when they are on it.
+ */
+async function addReturningPatientToToday(connection, { hospitalId, patient, doctor }) {
+  try {
+    const inHospital = await connection.model("IPAdmission").exists({
+      hospitalId,
+      patientId: patient._id,
+      patient_status: "Admitted",
+    });
+    if (inHospital) return "";
+    const already = await connection.model("Prescription").exists({
+      hospitalId,
+      patientId: patient._id,
+      doctorId: String(doctor.id),
+      date: localYmd(),
+      queueRemovedAt: null,
+    });
+    if (!already) await createPublicOpVisit(connection, { hospitalId, patient, doctor });
+    return doctor.name;
+  } catch (error) {
+    console.warn("Returning patient was not added to today's list:", error?.message || error);
+    return "";
+  }
+}
+
 function buildTrustedPublicPatientDoc({ hospitalId, data, publicRegistrationKey }) {
   const now = new Date().toISOString();
   return {
@@ -264,8 +287,8 @@ function buildTrustedPublicPatientDoc({ hospitalId, data, publicRegistrationKey 
     email: data.email || "",
     street_address: data.street_address || "",
     city: data.city || "",
-    state: data.state || "Telangana",
-    postal_code: data.postal_code || "506002",
+    state: data.state || "",
+    postal_code: data.postal_code || "",
     country: "India",
     registered_by: "Public self-registration",
     registration_date: now,
@@ -287,27 +310,24 @@ function toPublicRegistrationResponse(patient, { created, consultantDoctor }) {
     name: patient.name,
     registration_date: patient.registration_date,
   };
-  if (created && consultantDoctor) {
+  if (consultantDoctor) {
     body.consultantDoctor = consultantDoctor;
   }
   return body;
 }
 
 module.exports = {
-  sanitizePhone,
   normalizeName,
   normalizeAge,
   normalizeGender,
   buildPublicRegistrationKey,
   checkPublicOpRateLimit,
-  resetPublicOpRateLimit,
   assertHospitalAllowsPublicOp,
   validatePublicOpPayload,
   listPublicConsultantDoctors,
   findActiveConsultantDoctor,
   createPublicOpVisit,
+  addReturningPatientToToday,
   buildTrustedPublicPatientDoc,
   toPublicRegistrationResponse,
-  RATE_LIMIT,
-  RATE_WINDOW_MS,
 };

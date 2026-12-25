@@ -168,10 +168,13 @@ function diffRecords(before, after, { limit = 60 } = {}) {
 
 const MAX_VALUE = 60;
 const MAX_CHANGES = 20;
-const short = (value) => {
+const short = (value, max = MAX_VALUE) => {
   const line = String(value || "").replace(/\s+/g, " ").trim();
-  return line.length > MAX_VALUE ? `${line.slice(0, MAX_VALUE - 1)}…` : line;
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
+/** The ERA form prints only its latest text, so the old words are kept here. */
+const ERA_TEXT = /^(Presenting complaints|Consciousness|GCS|Pupils|Personal History|Medicines given in ER|Casualty Investigations|Mlc No)( ›|$)/;
+const ERA_MAX = 400;
 
 /** Changes whose old and new values matter for safety or money. */
 const VALUE_FIELDS =
@@ -196,15 +199,17 @@ function compactChanges(changes = [], alreadyMore = 0) {
   const valued = [];
   for (const change of changes) {
     const correction = RESULT_FIELD.test(change.field) && change.from;
-    if (VALUE_FIELDS.test(change.field) || correction) {
+    const era = ERA_TEXT.test(change.field);
+    if (VALUE_FIELDS.test(change.field) || correction || era) {
+      const max = era ? ERA_MAX : MAX_VALUE;
       valued.push({
         field: change.field
           .split(" › ")
           .filter((part) => !["Items", "Parameters"].includes(part))
           .join(" › ")
           .slice(0, 120),
-        from: short(change.from),
-        to: short(change.to),
+        from: short(change.from, max),
+        to: short(change.to, max),
       });
     } else {
       const field = sectionName(change.field);

@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const dayjs = require("dayjs");
+const { localYmd } = require("../utils/localDate");
 
 const HOSPITAL_TZ = "Asia/Kolkata";
 const CLOSED_ADMISSION_STATUSES = new Set([
@@ -18,6 +19,7 @@ const calendarToday = () =>
   }).format(new Date());
 
 const resolveRange = (timeframe, todayStr) => {
+  if (timeframe?.start) return timeframe;
   const today = dayjs(todayStr);
   if (timeframe === "today") return { start: todayStr, end: todayStr };
   if (timeframe === "month") {
@@ -29,12 +31,24 @@ const resolveRange = (timeframe, todayStr) => {
       end: todayStr,
     };
   }
+  if (timeframe === "12m") {
+    return {
+      start: today.startOf("month").subtract(11, "month").format("YYYY-MM-DD"),
+      end: todayStr,
+    };
+  }
   return null;
 };
 
 const chartBuckets = (timeframe, todayStr) => {
   const today = dayjs(todayStr);
-  if (timeframe === "today") return [{ key: todayStr, label: "Today" }];
+  // One day alone says little, so today is drawn with the six days before it.
+  if (timeframe === "today") {
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = today.subtract(6 - i, "day");
+      return { key: d.format("YYYY-MM-DD"), label: d.format("D MMM") };
+    });
+  }
   if (timeframe === "month") {
     const start = today.startOf("month");
     const days = today.date();
@@ -100,6 +114,23 @@ const dayKeyExpr = (dateExpr) => ({
   ],
 });
 
+/** The first of the paths that holds a real date; blank text counts as none. */
+const firstDateExpr = (...paths) =>
+  paths.reduceRight(
+    (rest, path) => ({
+      $ifNull: [{ $convert: { input: path, to: "date", onError: null, onNull: null } }, rest],
+    }),
+    null,
+  );
+
+/** Day of a stored date in the hospital's timezone; plain dates stay as written. */
+const dayText = (value) => {
+  if (!value) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value);
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : localYmd(date, HOSPITAL_TZ);
+};
+
 const moneyExpr = (path) => ({
   $convert: { input: { $ifNull: [path, 0] }, to: "double", onError: 0, onNull: 0 },
 });
@@ -117,6 +148,31 @@ const lineAmountExpr = (ratePath, qtyPath) => ({
   ],
 });
 
+/** Share of a bill still charged after its discount, set before its lines are split. */
+const chargedShareStage = (ratePath, qtyPath) => ({
+  $addFields: {
+    chargedShare: {
+      $let: {
+        vars: {
+          gross: {
+            $sum: {
+              $map: { input: { $ifNull: ["$items", []] }, as: "item", in: lineAmountExpr(`$$item.${ratePath}`, `$$item.${qtyPath}`) },
+            },
+          },
+          discount: { $max: [moneyExpr("$discount"), 0] },
+        },
+        in: {
+          $cond: [
+            { $gt: ["$$gross", 0] },
+            { $max: [{ $divide: [{ $subtract: ["$$gross", "$$discount"] }, "$$gross"] }, 0] },
+            1,
+          ],
+        },
+      },
+    },
+  },
+});
+
 const admissionEndDate = (admission, todayStr) => {
   if (!CLOSED_ADMISSION_STATUSES.has(admission?.patient_status)) return todayStr;
   const candidates = [
@@ -125,9 +181,8 @@ const admissionEndDate = (admission, todayStr) => {
     admission.updatedAt,
   ];
   for (const candidate of candidates) {
-    if (!candidate) continue;
-    const parsed = dayjs(candidate);
-    if (parsed.isValid()) return parsed.format("YYYY-MM-DD");
+    const day = dayText(candidate);
+    if (day) return day;
   }
   return todayStr;
 };
@@ -150,10 +205,10 @@ const staySegments = (admission, wardPriceById, todayStr) => {
 
   return source
     .map((transfer, index) => {
-      const start = dayjs(transfer.transferDate);
+      const start = dayjs(dayText(transfer.transferDate) || null);
       if (!start.isValid()) return null;
       const nextDate = source[index + 1]?.transferDate;
-      const end = nextDate ? dayjs(nextDate) : dayjs(endDate);
+      const end = dayjs((nextDate ? dayText(nextDate) : endDate) || null);
       if (!end.isValid()) return null;
       const listedPrice = Number(transfer.price);
       const price =
@@ -162,7 +217,8 @@ const staySegments = (admission, wardPriceById, todayStr) => {
           : Number(wardPriceById[transfer.wardId] || wardPriceById[admission.wardId] || 0);
       return {
         start: start.format("YYYY-MM-DD"),
-        end: end.format("YYYY-MM-DD"),
+        // A transfer day is billed to the ward moved into, as on the patient's bill.
+        end: (nextDate ? end.subtract(1, "day") : end).format("YYYY-MM-DD"),
         price,
       };
     })
@@ -186,7 +242,7 @@ const accumulateWardDays = (segments, todayStr) => {
   return map;
 };
 
-async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, asOfDate) {
+async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, asOfDate, branch = {}) {
   const Patient = tenantDb.model("Patient");
   const Appointment = tenantDb.model("Appointment");
   const Consultation = tenantDb.model("Consultation");
@@ -206,19 +262,22 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
     const matchFilter = {
       hospitalId: { $in: [hospitalId, hospitalObjId] },
     };
+    // Patients and staff belong to the hospital; activity belongs to a branch.
+    const hospitalWide = { ...matchFilter };
+    Object.assign(matchFilter, branch);
 
-    const timeframe = ["today", "month", "6m", "all"].includes(timeframeQuery)
+    const timeframe = timeframeQuery?.start || ["today", "month", "6m", "12m", "all"].includes(timeframeQuery)
       ? timeframeQuery
       : "all";
     const todayStr = asOfDate || calendarToday();
     const range = resolveRange(timeframe, todayStr);
     const monthStart = dayjs(todayStr).startOf("month").format("YYYY-MM-DD");
     // For monthlyRevenue we always need month-to-date; widen the scan window accordingly.
-    const scanStart = range
-      ? range.start < monthStart
-        ? range.start
-        : monthStart
-      : null;
+    const chartRange =
+      timeframe === "today"
+        ? { start: dayjs(todayStr).subtract(6, "day").format("YYYY-MM-DD"), end: todayStr }
+        : range;
+    const scanStart = range ? [range.start, monthStart, chartRange.start].sort()[0] : null;
 
     const dayGroupStages = (primary, fallback, { bound = true } = {}) => [
       { $addFields: { eventDate: eventDateExpr(primary, fallback) } },
@@ -238,6 +297,11 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
     ];
 
     // Ward revenue needs stays that overlap the scan window, not full history.
+    // People who may work in every branch count in each of them.
+    const staffFilter = branch.branchId
+      ? { ...hospitalWide, $or: [{ branchIds: branch.branchId }, { branchIds: { $exists: false } }, { branchIds: { $size: 0 } }] }
+      : hospitalWide;
+
     const admissionFilter = scanStart
       ? {
           ...matchFilter,
@@ -269,7 +333,6 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
 
     const [
       totalPatients,
-      activePatients,
       totalStaff,
       consultationByDay,
       diagnosticsByDay,
@@ -279,25 +342,22 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
       patientByDay,
       appointmentByDay,
       departmentStatsAgg,
-      recentAppointments,
-      recentPharmacySales,
-      recentConsultations,
       admissions,
       wards,
       legacyWardPatients,
     ] = await Promise.all([
       Patient.countDocuments(matchFilter),
-      Patient.countDocuments({ ...matchFilter, active: true }),
-      Staff.countDocuments(matchFilter),
+      Staff.countDocuments(staffFilter),
 
       Consultation.aggregate([
-        { $match: matchFilter },
+        { $match: { ...matchFilter, cancelledAt: null } },
         ...dayGroupStages("$createdAt", "$date"),
+        chargedShareStage("charges", "quantity"),
         { $unwind: { path: "$items", preserveNullAndEmptyArrays: false } },
         {
           $group: {
             _id: "$dayKey",
-            total: { $sum: lineAmountExpr("$items.charges", "$items.quantity") },
+            total: { $sum: { $multiply: ["$chargedShare", lineAmountExpr("$items.charges", "$items.quantity")] } },
           },
         },
       ]),
@@ -317,16 +377,29 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
           },
         },
         ...dayGroupStages("$createdAt", "$date"),
-        { $unwind: { path: "$items", preserveNullAndEmptyArrays: false } },
         {
           $group: {
             _id: "$dayKey",
             total: {
+              // Net of discount when the bill has a total; older bills only list prices.
               $sum: {
-                $cond: [
-                  { $eq: ["$type", "lab-sale-return"] },
-                  { $multiply: [moneyExpr("$items.price"), -1] },
-                  moneyExpr("$items.price"),
+                $multiply: [
+                  { $cond: [{ $eq: ["$type", "lab-sale-return"] }, -1, 1] },
+                  {
+                    $cond: [
+                      { $isNumber: "$totalAmount" },
+                      "$totalAmount",
+                      {
+                        $sum: {
+                          $map: {
+                            input: { $ifNull: ["$items", []] },
+                            as: "item",
+                            in: moneyExpr("$$item.price"),
+                          },
+                        },
+                      },
+                    ],
+                  },
                 ],
               },
             },
@@ -335,8 +408,9 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
       ]),
 
       Action.aggregate([
-        { $match: { ...matchFilter, patientId: { $exists: true, $ne: null } } },
+        { $match: { ...matchFilter, cancelledAt: null, patientId: { $exists: true, $ne: null } } },
         ...dayGroupStages("$createdAt", "$date"),
+        chargedShareStage("rate", "quantity"),
         { $unwind: { path: "$items", preserveNullAndEmptyArrays: false } },
         {
           $group: {
@@ -351,7 +425,7 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
                 },
               },
             },
-            total: { $sum: lineAmountExpr("$items.rate", "$items.quantity") },
+            total: { $sum: { $multiply: ["$chargedShare", lineAmountExpr("$items.rate", "$items.quantity")] } },
           },
         },
       ]),
@@ -381,52 +455,29 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
       ]),
 
       Expense.aggregate([
-        { $match: matchFilter },
-        ...dayGroupStages("$createdAt", "$createdAtOriginal"),
+        { $match: { ...matchFilter, cancelledAt: null } },
+        // A late entry counts on the day the expense belongs to.
+        ...dayGroupStages("$expenseDate", { $ifNull: ["$createdAt", "$createdAtOriginal"] }),
         { $group: { _id: "$dayKey", total: { $sum: moneyExpr("$amount") } } },
       ]),
 
       Patient.aggregate([
         { $match: matchFilter },
-        // Keep full history so charts still work when switching to "all"
-        ...dayGroupStages("$createdAt", "$registration_date", {
-          bound: Boolean(scanStart && timeframe !== "all"),
-        }),
+        ...dayGroupStages(firstDateExpr("$registration_date", "$createdAt")),
         { $group: { _id: "$dayKey", total: { $sum: 1 } } },
       ]),
 
       Appointment.aggregate([
-        { $match: matchFilter },
+        { $match: { ...matchFilter, status: { $nin: ["cancelled", "Cancelled"] } } },
         // Unbounded — totalAppointments is all-time; period uses range filter in JS
         ...dayGroupStages("$appointmentDate", "$createdAt", { bound: false }),
         { $group: { _id: "$dayKey", total: { $sum: 1 } } },
       ]),
 
       Staff.aggregate([
-        { $match: matchFilter },
+        { $match: staffFilter },
         { $group: { _id: { $ifNull: ["$department", "Other"] }, count: { $sum: 1 } } },
       ]),
-
-      Appointment.find(matchFilter)
-        .sort({ appointmentDate: -1, createdAt: -1 })
-        .limit(3)
-        .select("patientName doctorName appointmentDate")
-        .lean(),
-
-      PharmacyReceipt.find({
-        ...matchFilter,
-        type: { $in: ["pharmacy-sale", "pharmacy"] },
-      })
-        .sort({ createdAt: -1, date: -1 })
-        .limit(2)
-        .select("totalAmount createdAt date")
-        .lean(),
-
-      Consultation.find(matchFilter)
-        .sort({ createdAt: -1, date: -1 })
-        .limit(2)
-        .select("items createdAt date")
-        .lean(),
 
       IPAdmission.find(admissionFilter)
         .select(
@@ -483,6 +534,8 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
 
     const wardMap = {};
     const addStay = (record) => {
+      // Someone who refused admission never had a bed.
+      if (record.patient_status === "Refused Admission") return;
       const segments = staySegments(record, wardPriceById, todayStr);
       const days = accumulateWardDays(segments, todayStr);
       for (const [day, amount] of Object.entries(days)) {
@@ -559,22 +612,22 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
       let total = 0;
       for (const map of streamMaps) {
         for (const [day, amount] of Object.entries(map)) {
-          if (!day || day === "unknown" || !inRange(day, range)) continue;
+          if (!day || day === "unknown" || !inRange(day, chartRange)) continue;
           const key = dailyBuckets ? day : day.slice(0, 7);
           if (key === bucket.key) total += Number(amount) || 0;
         }
       }
-      return { month: bucket.label, total };
+      return { key: bucket.key, month: bucket.label, total };
     });
 
     const patientData = buckets.map((bucket) => {
       let count = 0;
       for (const [day, amount] of Object.entries(patientRegMap)) {
-        if (!day || day === "unknown" || !inRange(day, range)) continue;
+        if (!day || day === "unknown" || !inRange(day, chartRange)) continue;
         const key = dailyBuckets ? day : day.slice(0, 7);
         if (key === bucket.key) count += Number(amount) || 0;
       }
-      return { month: bucket.label, count };
+      return { key: bucket.key, month: bucket.label, count };
     });
 
     const todayAppointments = appointmentMap[todayStr] || 0;
@@ -582,29 +635,6 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
     const periodAppointments = range
       ? sumMap(appointmentMap, range)
       : totalAppointments;
-
-    const recentActivities = [
-      ...recentAppointments.map((appointment) => ({
-        title: `Appointment: ${appointment.patientName || "Patient"} with Dr. ${
-          appointment.doctorName || "Doctor"
-        }`,
-        time: new Date(appointment.appointmentDate || Date.now()).toLocaleDateString(),
-      })),
-      ...recentPharmacySales.map((receipt) => ({
-        title: `Pharmacy Sale: ₹${(receipt.totalAmount || 0).toLocaleString()}`,
-        time: new Date(receipt.createdAt || receipt.date || Date.now()).toLocaleDateString(),
-      })),
-      ...recentConsultations.map((receipt) => ({
-        title: `Consultation: ₹${(receipt.items || [])
-          .reduce(
-            (sum, item) =>
-              sum + parseFloat(item.charges || 0) * (item.quantity || 1),
-            0,
-          )
-          .toLocaleString()}`,
-        time: new Date(receipt.createdAt || receipt.date || Date.now()).toLocaleDateString(),
-      })),
-    ].sort((a, b) => new Date(b.time) - new Date(a.time));
 
     const departmentStats = departmentStatsAgg.map((dept) => ({
       dept: dept._id,
@@ -614,7 +644,7 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
     return {
       timeframe,
       totalPatients,
-      activePatients,
+      period: range,
       totalAppointments,
       todayAppointments,
       periodAppointments,
@@ -628,7 +658,6 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
       procedureRevenue: totalProcedureCharges,
       serviceRevenue: totalServiceCharges,
       wardRevenue: totalWardCharges,
-      recentActivities,
       monthlyData,
       patientData,
       departmentStats,
@@ -645,9 +674,10 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
 
 
 module.exports = {
-  HOSPITAL_TZ,
   calendarToday,
   eventDateExpr,
   dayKeyExpr,
+  dayText,
+  firstDateExpr,
   computeDashboardStatistics,
 };

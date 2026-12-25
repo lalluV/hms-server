@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const consentSchema = new mongoose.Schema(
   {
@@ -18,8 +19,14 @@ const consentSchema = new mongoose.Schema(
     status: { type: String, default: "uploaded" },
     uploadedBy: { type: String },
     notes: { type: String },
+    voidedAt: { type: String },
+    voidedBy: { type: String },
+    voidReason: { type: String },
   },
   { strict: true, timestamps: true }
 );
+
+// Belongs to the branch it was made in; without one, to the main branch.
+consentSchema.plugin(branchFieldPlugin, { readAll: true });
 
 module.exports = mongoose.model("Consent", consentSchema);

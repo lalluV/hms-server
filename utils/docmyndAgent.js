@@ -55,7 +55,8 @@ function looksDataRelated(text) {
 }
 
 function isAffirmative(text) {
-  return /^(yes|y|ok|okay|confirm|confirmed|do it|go ahead|proceed|sure|haan|ha)\b/i.test(
+  // The whole reply must be agreement: "ok, but change the dose" is not.
+  return /^(?:(?:yes|y|ok|okay|confirm|confirmed|do it|go ahead|proceed|sure|please|haan|ha)[\s,.!]*)+$/i.test(
     String(text || "").trim(),
   );
 }
@@ -473,7 +474,7 @@ async function runDocMyndAgent({
     role,
     userId: user?.userId || user?.id,
     staffMongoId: user?.id,
-    userName: userName || user?.name || user?.userId,
+    userName: user?.name || userName || user?.userId,
     pageContext: pageContext || {},
   };
 
@@ -493,7 +494,7 @@ async function runDocMyndAgent({
 
   const tools = getToolsForRole(role);
   const systemPrompt = buildSystemPrompt({
-    userName: userName || user?.name || user?.userId,
+    userName: user?.name || userName || user?.userId,
     role,
     hospitalId,
     pageContext,
@@ -652,5 +653,4 @@ async function runDocMyndAgent({
 
 module.exports = {
   runDocMyndAgent,
-  checkRateLimit,
 };

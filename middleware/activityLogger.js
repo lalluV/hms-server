@@ -1,3 +1,4 @@
+const { CONTENT: ERA_CONTENT } = require("../utils/eraSign");
 const { AsyncResource } = require("async_hooks");
 const mongoose = require("mongoose");
 const { getActor } = require("./rolePermissions");
@@ -71,13 +72,12 @@ const labChange = (c) =>
  * Only important actions are logged. New records, first-time results,
  * printing, appointments and other routine saves are not.
  * op: create | edit | delete | send | event
- * plain: say that it was edited, without listing what.
  * only: the record fields that count; a save that changes none is not logged.
  */
 const RULES = [
   // Emergency assessment and inpatient record. Ward medicines are left out:
   // each medicine already keeps its own history of who gave or changed it.
-  { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/era\/?$/, op: "edit", area: "ERA form", model: "IPAdmission", find: byId("ipNumber"), plain: true },
+  { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/era\/?$/, op: "edit", area: "ERA form", model: "IPAdmission", find: byId("ipNumber"), only: ERA_CONTENT },
   { method: "POST", path: /^\/api\/ip-admissions\/([^/]+)\/discharge\/?$/, op: "edit", area: "Inpatient record", model: "IPAdmission", find: byId("ipNumber"), action: "Patient discharged", only: ["dischargeCondition", "finalBillAmount", "discount"] },
   { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/?$/, op: "edit", area: "Inpatient record", model: "IPAdmission", find: byId("ipNumber"), only: ["finalDiagnosis", "finalBillAmount", "discount"] },
   // Discharge summary
@@ -99,6 +99,9 @@ const RULES = [
   { method: "PUT", path: /^\/api\/patients\/([^/]+)\/?$/, op: "edit", area: "Patient details", model: "Patient", find: byId("UMRNo"), only: ["UMRNo", "name", "phone"] },
   { method: "DELETE", path: /^\/api\/patients\/([^/]+)\/?$/, op: "delete", area: "Patient details", model: "Patient", find: byId("UMRNo") },
   { method: "DELETE", path: /^\/api\/patients\/([^/]+)\/outside-reports\/[^/]+\/?$/, op: "event", area: "Outside report", model: "Patient", find: byId("UMRNo"), action: "Deleted" },
+  // Services price list
+  { method: "PUT", path: /^\/api\/nurse-desc\/([^/]+)\/?$/, op: "edit", area: "Service price", model: "NurseDesc", find: byId(), only: ["name", "rate"] },
+  { method: "DELETE", path: /^\/api\/nurse-desc\/([^/]+)\/?$/, op: "delete", area: "Service price", model: "NurseDesc", find: byId() },
   // Bills: changed amounts and deletions
   ...[
     ["pharmacy-receipts", "Pharmacy bill", "PharmacyReceipt"],
@@ -109,6 +112,28 @@ const RULES = [
     { method: "PUT", path: new RegExp(`^/api/${route}/([^/]+)/?$`), op: "edit", area, model, find: byId(), only: BILL_FIELDS },
     { method: "DELETE", path: new RegExp(`^/api/${route}/([^/]+)/?$`), op: "delete", area, model, find: byId() },
   ]),
+  // Cancelled bills and expenses, with the reason and the money given back
+  ...[
+    ["consultations", "Consultation bill", "Consultation"],
+    ["actions", "Service / procedure bill", "Action"],
+  ].map(([route, area, model]) => ({
+    method: "POST", path: new RegExp(`^/api/${route}/([^/]+)/cancel/?$`), op: "event", area, model, find: byId("receiptId"), action: "Bill cancelled",
+    detail: (req, bill, body) => [bill?.receiptId, body?.refund ? `₹${body.refund} given back` : "", req.body?.reason],
+  })),
+  { method: "PUT", path: /^\/api\/expenses\/([^/]+)\/?$/, op: "edit", area: "Expense", model: "Expense", find: byId("id"), only: ["amount", "category", "expenseDate", "paymentStatus", "paymentMethod"] },
+  ...["POST", "DELETE"].map((method) => ({
+    method, path: method === "POST" ? /^\/api\/expenses\/([^/]+)\/cancel\/?$/ : /^\/api\/expenses\/([^/]+)\/?$/, op: "event", area: "Expense", model: "Expense", find: byId("id"), action: "Expense cancelled",
+    detail: (req, expense) => [expense?.voucherNo, expense?.category, expense?.amount ? `₹${expense.amount}` : "", req.body?.reason],
+  })),
+  {
+    method: "POST", path: /^\/api\/adjustments\/?$/, op: "create", area: "Stock correction", model: "Adjustment", action: "Stock corrected", pick: (b) => created(b),
+    detail: (req, doc) => [
+      doc.reference,
+      ...(doc.items || []).slice(0, 5).map((i) => `${i.name || i.description || i.item_code} ${i.type === "Deduction" ? "-" : "+"}${Math.abs(Number(i.quantities)) || 0}`),
+      doc.items?.length > 5 ? `${doc.items.length - 5} more` : "",
+    ],
+  },
+  { method: "DELETE", path: /^\/api\/adjustments\/([^/]+)\/?$/, op: "event", area: "Stock correction", model: "Adjustment", find: byId("id"), action: "Deleted" },
 ];
 
 function matchRule(method, path) {
@@ -230,7 +255,7 @@ async function finishRule(req, { rule, match, before, body }) {
   if (rule.op === "create") {
     const doc = rule.pick?.(body);
     if (!doc) return;
-    await recordActivity(req, { area: rule.area, action: rule.action || "Created", doc });
+    await recordActivity(req, { area: rule.area, action: rule.action || "Created", doc, ...(rule.detail ? { detail: rule.detail(req, doc).filter(Boolean).join(", ") } : {}) });
     return;
   }
   if (rule.op === "send") {
@@ -248,7 +273,9 @@ async function finishRule(req, { rule, match, before, body }) {
       area: rule.area,
       action: rule.action,
       doc: before,
-      detail: String(req.body?.name || req.body?.title || req.body?.fileName || ""),
+      detail: rule.detail
+        ? rule.detail(req, before, body).filter(Boolean).join(", ")
+        : String(req.body?.name || req.body?.title || req.body?.fileName || ""),
     });
     return;
   }
@@ -290,7 +317,7 @@ async function finishRule(req, { rule, match, before, body }) {
     area: rule.areaFor ? rule.areaFor(changes) : rule.area,
     action: rule.action || (before ? "Edited" : "Created"),
     doc: after,
-    changes: rule.plain ? [] : changes,
+    changes,
     merge: !rule.action && Boolean(before),
   });
 }
@@ -329,4 +356,4 @@ async function activityLogger(req, res, next) {
   return next();
 }
 
-module.exports = { activityLogger, matchRule };
+module.exports = { activityLogger, matchRule, recordActivity };

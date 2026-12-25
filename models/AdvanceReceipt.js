@@ -30,6 +30,21 @@ const advanceReceiptSchema = new mongoose.Schema(
     serviceCharges: { type: Number, default: 0 },
     pharmacyCharges: { type: Number, default: 0 },
     dischargeDate: { type: String },
+    paymentMethod: { type: String },
+    /** Money from the insurer after discharge, and what it refused to pay. */
+    insurancePayments: [
+      {
+        _id: false,
+        amount: Number,
+        disallowed: Number,
+        method: { type: String },
+        reference: String,
+        paidAt: Date,
+        by: String,
+      },
+    ],
+    /** Sequential number issued once, when the final bill is saved. */
+    billNumber: { type: String },
 
     // Visit / stay scope (Phase B) — advances usually attach to IP stay
     visitType: { type: String, default: null },
@@ -48,5 +63,8 @@ const advanceReceiptSchema = new mongoose.Schema(
 
 // Optional branch (location); records without one belong to the main branch.
 advanceReceiptSchema.plugin(branchFieldPlugin);
+
+// One receipt number per hospital, so a double submit cannot record twice.
+advanceReceiptSchema.index({ hospitalId: 1, receiptId: 1 }, { unique: true });
 
 module.exports = mongoose.model("AdvanceReceipt", advanceReceiptSchema);

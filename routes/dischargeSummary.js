@@ -274,7 +274,7 @@ STRICT CLINICAL RULES:
    - Post-operative / inpatient recovery trajectory (POD progress, diet step-up, fever/infection control, vitals stability).
    - Status at discharge (afebrile, tolerating diet, stable vitals, wound status healthy).
 2. Incorporate relevant laboratory trends and radiology findings naturally when available.
-3. Use formal, professional, third-person medical prose ("The patient was admitted with... Underwent... Operative period was uneventful...").
+3. Use formal, professional, third-person medical prose ("The patient was admitted with... Underwent..."). State only what the record below says; never invent findings for anything marked "Not recorded".
 4. Length: 1 to 2 concise, high-impact paragraphs (100–180 words).
 5. Output format: You MUST return a JSON object with:
    - "course": The refined clinical course narrative text.
@@ -289,13 +289,13 @@ PATIENT CLINICAL CONTEXT:
 - Procedure / Surgery: ${procedureName || "Medical Management"} ${
       otNotesText ? `(${otNotesText})` : ""
     }
-- Admission Vitals: ${admissionVitals || "Stable"}
-- Discharge Vitals: ${dischargeVitals || "Afebrile, Stable"}
+- Admission Vitals: ${admissionVitals || "Not recorded"}
+- Discharge Vitals: ${dischargeVitals || "Not recorded"}
 - Daily Doctor Notes:
-${doctorNotesText || "Daily inpatient progress notes indicate uneventful recovery."}
+${doctorNotesText || "Not recorded"}
 - Nurse Notes:
-${nurseNotesText || "Vitals stable, oral intake tolerated."}
-- Key Lab Findings: ${abnormalLabs || "Within acceptable limits"}
+${nurseNotesText || "Not recorded"}
+- Key Lab Findings: ${abnormalLabs || "Not recorded"}
 - Radiology / Imaging: ${radiologySummary || "None reported"}
 
 CURRENT COURSE NARRATIVE:

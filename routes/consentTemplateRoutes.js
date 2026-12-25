@@ -50,9 +50,10 @@ router.get("/:id", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const ConsentTemplate = req.tenantDb.model("ConsentTemplate");
+    const { _id, hospitalId, ...changes } = req.body || {};
     const template = await ConsentTemplate.findOneAndUpdate(
       { _id: req.params.id, hospitalId: req.hospitalId },
-      { $set: req.body },
+      { $set: changes },
       { new: true }
     );
     if (!template) {

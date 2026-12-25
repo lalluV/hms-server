@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchPricePlugin } = require("../utils/branchPrices");
 
 const nurseDescSchema = new mongoose.Schema(
   {
@@ -11,7 +12,7 @@ const nurseDescSchema = new mongoose.Schema(
     name: { type: String, required: true },
     category: { type: String, required: true },
     sub_category: { type: String },
-    rate: { type: Number, required: true },
+    rate: { type: Number, required: true, min: [0, "Rate cannot be negative"] },
     active: { type: Boolean, default: true },
     modifiedBy: [
       {
@@ -23,5 +24,8 @@ const nurseDescSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Every branch has its own price and its own list.
+nurseDescSchema.plugin(branchPricePlugin, { fields: ["rate"], canLeaveList: true });
 
 module.exports = mongoose.model("NurseDesc", nurseDescSchema);

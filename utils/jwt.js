@@ -44,4 +44,4 @@ function readTokenFromRequest(req) {
   return match ? match[1].trim() : null;
 }
 
-module.exports = { signToken, verifyToken, readTokenFromRequest, ALGORITHM };
+module.exports = { signToken, verifyToken, readTokenFromRequest };

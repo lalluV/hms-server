@@ -97,6 +97,5 @@ async function seedPortalStaffForHospital(hospitalId, options = {}) {
 
 module.exports = {
   PORTAL_STAFF_SEED,
-  SUPERADMIN_SEED,
   seedPortalStaffForHospital,
 };

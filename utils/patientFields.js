@@ -15,6 +15,7 @@ const PERSON_KEYS = [
   "emergency_contact_name",
   "emergency_contact_relationship",
   "emergency_phone",
+  "emergency_email",
   "emergency_signature",
   "allergiesHistory",
   "pastMedicalHistory",
@@ -42,6 +43,7 @@ const PERSON_EDIT_KEYS = [
   "emergency_contact_name",
   "emergency_contact_relationship",
   "emergency_phone",
+  "emergency_email",
   "emergency_signature",
   "allergiesHistory",
   "pastMedicalHistory",
@@ -109,6 +111,14 @@ function pickPerson(source, extra = {}) {
   return { ...pick(source, PERSON_KEYS), ...extra };
 }
 
+const CLEARABLE_KEYS = [
+  "allergiesHistory",
+  "pastMedicalHistory",
+  "pastMedications",
+  "personalHistory",
+  "email",
+];
+
 function assignPersonEdits(patient, source) {
   if (!patient || !source) return;
   for (const key of PERSON_EDIT_KEYS) {
@@ -116,6 +126,12 @@ function assignPersonEdits(patient, source) {
     if (typeof source[key] === "string" && !String(source[key]).trim())
       continue;
     patient[key] = source[key];
+  }
+  // Blank fields are ignored above; clearing has to be asked for by name.
+  for (const key of Array.isArray(source.clearedFields) ? source.clearedFields : []) {
+    if (CLEARABLE_KEYS.includes(key) && !String(source[key] || "").trim()) {
+      patient[key] = "";
+    }
   }
   if (Array.isArray(source.modifiedBy) && source.modifiedBy.length) {
     const current = Array.isArray(patient.modifiedBy) ? patient.modifiedBy : [];
@@ -310,8 +326,6 @@ async function loadOpenAdmissionMap(IPAdmission, hospitalId, patientIds) {
 }
 
 module.exports = {
-  PERSON_KEYS,
-  LEGACY_PATIENT_KEYS,
   normalizeName,
   pickPerson,
   assignPersonEdits,

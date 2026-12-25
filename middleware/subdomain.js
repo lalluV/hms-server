@@ -260,24 +260,7 @@ function requireSubdomain(req, res, next) {
   next();
 }
 
-/**
- * Middleware that optionally uses subdomain
- * If subdomain is present, validates it. If not, allows request to proceed.
- * Useful for routes that can work with or without subdomain (like admin routes)
- */
-async function optionalSubdomain(req, res, next) {
-  // If no subdomain detected, proceed without validation
-  if (!req.hospitalCode) {
-    return next();
-  }
-
-  // If subdomain is present, validate it (same as extractSubdomain logic)
-  // This is already done by extractSubdomain, so just proceed
-  next();
-}
-
 module.exports = {
   extractSubdomain,
   requireSubdomain,
-  optionalSubdomain,
 };

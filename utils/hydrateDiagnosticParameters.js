@@ -17,6 +17,7 @@ const RESULT_KEYS = [
   "resultDate",
   "resultBy",
   "isAbnormal",
+  "isCritical",
   "remarks",
 ];
 
@@ -316,20 +317,6 @@ function hydrateParametersArray(parameters, paramMap) {
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 }
 
-function normalizeIncludedTestsForStorage(includedTests = []) {
-  if (!Array.isArray(includedTests)) return [];
-  return includedTests.map((t) => ({
-    id: t.id || t._id || t.code || "",
-    code: t.code || "",
-    name: t.name || "",
-    deptname: t.deptname || "",
-    subdeptname: t.subdeptname || "",
-    price: t.price,
-    mrp: t.mrp,
-    parameters: normalizeParametersForStorage(t.parameters || []),
-  }));
-}
-
 async function hydrateDiagnostics(ParameterModel, diagnosticsInput) {
   const list = Array.isArray(diagnosticsInput)
     ? diagnosticsInput
@@ -386,29 +373,6 @@ async function hydrateDiagnostics(ParameterModel, diagnosticsInput) {
   return Array.isArray(diagnosticsInput) ? hydrated : hydrated[0];
 }
 
-function normalizeDiagnosticBody(body = {}) {
-  const next = { ...body };
-  if (Object.prototype.hasOwnProperty.call(body, "parameters")) {
-    next.parameters = normalizeParametersForStorage(body.parameters);
-  }
-  if (Object.prototype.hasOwnProperty.call(body, "includedTests")) {
-    next.includedTests = normalizeIncludedTestsForStorage(
-      body.includedTests || [],
-    );
-    if (
-      (next.type === "Package" || body.type === "Package") &&
-      Object.prototype.hasOwnProperty.call(body, "includedTests")
-    ) {
-      const flat = [];
-      for (const t of next.includedTests) {
-        for (const p of t.parameters || []) flat.push(p);
-      }
-      next.parameters = normalizeParametersForStorage(flat);
-    }
-  }
-  return next;
-}
-
 function pickResultFields(param = {}) {
   const out = {};
   for (const k of RESULT_KEYS) {
@@ -459,6 +423,10 @@ function normalizeReceiptItemsForStorage(items = []) {
   });
 }
 
+function hasReportedResult(param) {
+  return String(param?.result ?? "").trim() !== "";
+}
+
 function mergeLiveOntoReceiptParam(param, liveDoc) {
   const results = pickResultFields(param);
   if (!liveDoc) {
@@ -472,6 +440,27 @@ function mergeLiveOntoReceiptParam(param, liveDoc) {
       normal_range: param.normal_range || {},
       critical_values: param.critical_values || {},
       _live: false,
+    };
+  }
+  // A reported result keeps what it was reported with; catalogue edits only
+  // fill blanks.
+  if (hasReportedResult(param)) {
+    const hasRange = (range) =>
+      Boolean(range?.adult_male || range?.adult_female || range?.child);
+    return {
+      ...param,
+      ...results,
+      parameterId: liveDoc._id,
+      id: String(liveDoc._id),
+      name: param.name || liveDoc.name || "",
+      units: param.units || liveDoc.units || "",
+      normal_range: hasRange(param.normal_range)
+        ? param.normal_range
+        : liveDoc.normal_range || {},
+      critical_values: param.critical_values || liveDoc.critical_values || {},
+      category: param.category || liveDoc.category || "",
+      order: param.order,
+      _live: true,
     };
   }
   return {
@@ -509,6 +498,8 @@ function findLiveParam(
     if (byId.has(key)) return byId.get(key);
     if (byMasterId.has(key)) return byMasterId.get(key);
   }
+  // Guessing by name could relabel a reported result as another analyte.
+  if (hasReportedResult(param)) return null;
   const candidates = [
     String(param.name || "").trim(),
     ...fallbackNames.map((n) => String(n || "").trim()),
@@ -658,15 +649,8 @@ async function hydrateReceipts(ParameterModel, hospitalId, receiptsInput) {
 }
 
 module.exports = {
-  toObjectId,
-  normalizeParametersForStorage,
-  normalizeIncludedTestsForStorage,
-  normalizeDiagnosticBody,
-  resolveParametersForHospital,
   resolveDiagnosticBodyForHospital,
   hydrateDiagnostics,
-  hydrateParametersArray,
   hydrateReceipts,
   normalizeReceiptItemsForStorage,
-  toReceiptParameterForStorage,
 };

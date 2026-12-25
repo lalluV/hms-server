@@ -26,6 +26,7 @@ function createRateLimiter(options = {}) {
     keyGenerator = defaultKey,
     maxKeys = 100_000,
     skip = null,
+    skipSuccessfulRequests = false,
   } = options;
 
   // key -> { count, resetAt }
@@ -56,6 +57,11 @@ function createRateLimiter(options = {}) {
     }
 
     entry.count += 1;
+    if (skipSuccessfulRequests) {
+      res.on?.("finish", () => {
+        if (res.statusCode < 400 && entry.count > 0) entry.count -= 1;
+      });
+    }
     const remaining = Math.max(0, max - entry.count);
     res.setHeader("RateLimit-Limit", max);
     res.setHeader("RateLimit-Remaining", remaining);
@@ -69,11 +75,4 @@ function createRateLimiter(options = {}) {
   };
 }
 
-/** Key by authenticated principal when available, falling back to IP. */
-function userOrIpKey(req) {
-  if (req.user && req.user.id) return `u:${req.user.id}`;
-  if (req.adminUser && req.adminUser.id) return `a:${req.adminUser.id}`;
-  return `ip:${defaultKey(req)}`;
-}
-
-module.exports = { createRateLimiter, userOrIpKey };
+module.exports = { createRateLimiter };

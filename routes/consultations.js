@@ -2,6 +2,12 @@ const express = require("express");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { applyBranchFilter } = require("../utils/branchScope");
+const { raisedBy } = require("../utils/staffName");
+const { amountProblem, editable } = require("../utils/billAmounts");
+const { saveNumbered } = require("../utils/pharmacyBillNo");
+const { cancelBill } = require("../utils/cancelBill");
+const { recordPayment } = require("./accounts");
 
 applyTenantEntitlements(router, { moduleKey: "clinical" });
 
@@ -31,6 +37,8 @@ router.get("/", async (req, res) => {
 
     // Build query
     const query = { hospitalId: req.hospitalId };
+    // One patient's bills are shown from every branch; lists follow the branch.
+    if (!patientId) applyBranchFilter(req, query);
     const andConditions = [];
 
     // Filter by doctor ID (legacy top-level doctorId + doctorData nested ids)
@@ -158,11 +166,19 @@ router.get("/:id", async (req, res) => {
 router.post("/", async (req, res) => {
   try {
     const Consultation = req.tenantDb.model("Consultation");
+    const problem = amountProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
     const consultation = new Consultation({
-      ...req.body,
+      ...(({ payments, cancelledAt, cancellation, ...rest }) => rest)(req.body || {}),
+      modifiedBy: await raisedBy(req),
+      // Stored as text: a date the reports cannot read would lose the bill.
+      createdAt: toIso(req.body?.createdAt) || new Date().toISOString(),
       hospitalId: req.hospitalId,
     });
-    const newConsultation = await consultation.save();
+    const newConsultation = await saveNumbered(req.tenantDb, consultation, new Date(), {
+      prefix: "CON",
+      counter: "consultation-bill",
+    });
     res.status(201).json(newConsultation);
   } catch (error) {
     res.status(400).json({ message: error.message });
@@ -173,9 +189,11 @@ router.post("/", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const Consultation = req.tenantDb.model("Consultation");
+    const problem = amountProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
     const consultation = await Consultation.findOneAndUpdate(
-      { ...byId(req.params.id), hospitalId: req.hospitalId },
-      { $set: (({ _id, hospitalId, ...rest }) => rest)(req.body || {}) },
+      { ...byId(req.params.id), hospitalId: req.hospitalId, cancelledAt: null },
+      { $set: editable(req.body) },
       { new: true },
     );
     if (!consultation) {
@@ -188,6 +206,14 @@ router.put("/:id", async (req, res) => {
 });
 
 // Delete consultation
+router.post("/:id/cancel", cancelBill("consultation"));
+
+/** Balance of a due bill, collected at the front desk. */
+router.post("/:id/payments", (req, res) => {
+  req.body = { ...req.body, source: "consultation", id: req.params.id };
+  return recordPayment(req, res);
+});
+
 router.delete("/:id", async (req, res) => {
   try {
     const Consultation = req.tenantDb.model("Consultation");

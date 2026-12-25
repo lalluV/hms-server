@@ -34,14 +34,15 @@ const patientSchema = new mongoose.Schema(
     // Address
     street_address: { type: String },
     city: { type: String },
-    state: { type: String, default: "Telangana" },
-    postal_code: { type: String, default: "506002" },
+    state: { type: String },
+    postal_code: { type: String },
     country: { type: String, default: "India" },
 
     // Emergency Contact
     emergency_contact_name: { type: String },
     emergency_contact_relationship: { type: String },
     emergency_phone: { type: String },
+    emergency_email: { type: String },
     emergency_signature: { type: String },
 
     // Permanent Baseline Medical History

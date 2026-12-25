@@ -9,6 +9,7 @@ const {
   clearDraft,
   getByActionId,
 } = require("./docmyndAgentPending");
+const { appointmentDay, slotClash, slotProblem } = require("./appointmentSlot");
 const {
   findReusableVisit,
   findTargetVisit,
@@ -697,6 +698,18 @@ async function execute_create_appointment(ctx, args) {
     return { error: "No ready appointment draft to execute." };
   }
   const Appointment = ctx.tenantDb.model("Appointment");
+  const day = appointmentDay(pending.payload.slotDate);
+  const problem = slotProblem(day, pending.payload.slotTime);
+  if (problem) return { error: problem };
+  const taken = await slotClash(Appointment, {
+    hospitalId: ctx.hospitalId,
+    doctorId: pending.payload.doctorId,
+    day,
+    time: pending.payload.slotTime,
+  });
+  if (taken) {
+    return { error: `The doctor already has a booking at ${taken.slotTime || taken.time}. Ask for another time.` };
+  }
   const appt = new Appointment({
     ...pending.payload,
     hospitalId: ctx.hospitalId,
@@ -921,29 +934,60 @@ async function execute_add_note(ctx, args) {
     return { error: "No ready note draft to execute." };
   }
   const Patient = ctx.tenantDb.model("Patient");
-  const entry = {
-    note: pending.payload.note,
-    text: pending.payload.note,
-    date: new Date().toISOString(),
-    createdAt: new Date().toISOString(),
-    doctor: pending.payload.author,
-    author: pending.payload.author,
-  };
-  const field =
-    pending.payload.noteType === "nurse" ? "nurseNotes" : "doctorNotes";
-  const updated = await Patient.findOneAndUpdate(
-    { _id: pending.payload.patientId, hospitalId: ctx.hospitalId },
-    { $push: { [field]: entry } },
-    { new: true },
-  )
+  const patient = await Patient.findOne({
+    _id: pending.payload.patientId,
+    hospitalId: ctx.hospitalId,
+  })
     .select("UMRNo name")
     .lean();
+  if (!patient) return { error: "Patient not found" };
+
+  // Notes live on the admission or the visit; the patient record has no field
+  // for them.
+  const { note, author, noteType } = pending.payload;
+  const now = new Date().toISOString();
+  const stay = await ctx.tenantDb.model("IPAdmission").findOneAndUpdate(
+    {
+      hospitalId: ctx.hospitalId,
+      UMRNo: patient.UMRNo,
+      patient_status: "Admitted",
+    },
+    {
+      $push: {
+        [noteType === "nurse" ? "nurseNotes" : "doctorNotes"]: {
+          content: note,
+          note,
+          time: now,
+          name: author,
+          author,
+        },
+      },
+    },
+    { new: true },
+  );
+  if (!stay) {
+    const Prescription = ctx.tenantDb.model("Prescription");
+    const visit = await Prescription.findOne({
+      hospitalId: ctx.hospitalId,
+      UMRNo: patient.UMRNo,
+    }).sort({ createdAt: -1 });
+    if (!visit) {
+      clearDraft(ctx.hospitalId, actorId(ctx));
+      return {
+        error:
+          "The note was not saved: this patient has no admission or visit to attach it to.",
+      };
+    }
+    const line =
+      noteType === "nurse" ? `Nurse note (${author || "Nurse"}): ${note}` : note;
+    visit.doctorNotes = [visit.doctorNotes, line].filter(Boolean).join("\n\n");
+    await visit.save();
+  }
   clearDraft(ctx.hospitalId, actorId(ctx));
-  if (!updated) return { error: "Patient not found" };
   return {
     success: true,
-    patient: { UMRNo: updated.UMRNo, name: updated.name },
-    noteType: pending.payload.noteType,
+    patient: { UMRNo: patient.UMRNo, name: patient.name },
+    noteType,
   };
 }
 
@@ -1076,7 +1120,8 @@ async function loadLabCatalog(ctx, limit = 300) {
 }
 
 function actorDisplayName(ctx, consultant) {
-  return consultant?.consultantDoctor || consultant?.doctorName || ctx.userName || "Doctor";
+  // The person who confirmed the change, not the consultant on the visit.
+  return ctx.userName || consultant?.consultantDoctor || consultant?.doctorName || "Staff";
 }
 
 function buildDoctorNotesArray(ctx, consultant, noteText) {
@@ -1092,10 +1137,28 @@ function buildDoctorNotesArray(ctx, consultant, noteText) {
   ];
 }
 
+/** A draft is carried forward only while the same patient is being discussed. */
+function isSameDraftPatient(prev, ctx, args) {
+  const next = String(args.patientRef || ctx.pageContext?.umr || "").trim();
+  const before = String(prev.collected?.patientRef || "").trim();
+  return !next || next.toLowerCase() === before.toLowerCase();
+}
+
+/** The parts of a visit a confirmed draft would overwrite. */
+function visitFingerprint(visit) {
+  return JSON.stringify([
+    visit?.medicineData || [],
+    visit?.diagnosticData || [],
+    visit?.doctorNotes || "",
+  ]);
+}
+
 async function prepare_create_prescription(ctx, args) {
   const prev = getDraft(ctx.hospitalId, actorId(ctx));
   const base =
-    prev && prev.type === "create_prescription" ? prev.collected || {} : {};
+    prev && prev.type === "create_prescription" && isSameDraftPatient(prev, ctx, args)
+      ? prev.collected || {}
+      : {};
   const forceNew =
     args.forceNew === true ||
     String(args.forceNew || "").toLowerCase() === "true" ||
@@ -1282,7 +1345,7 @@ async function prepare_create_prescription(ctx, args) {
     UMRNo: resolved.UMRNo,
     medicineData: toAdd,
     diagnosticData: labs,
-    date: new Date().toISOString(),
+    date: localYmd(), // same format the screens write and filter by
   };
 
   const payload = {
@@ -1467,7 +1530,9 @@ async function execute_create_prescription(ctx, args) {
 async function prepare_update_prescription(ctx, args) {
   const prev = getDraft(ctx.hospitalId, actorId(ctx));
   const base =
-    prev && prev.type === "update_prescription" ? prev.collected || {} : {};
+    prev && prev.type === "update_prescription" && isSameDraftPatient(prev, ctx, args)
+      ? prev.collected || {}
+      : {};
   const collected = mergeCollected(base, {
     patientRef: args.patientRef || ctx.pageContext?.umr,
     prescriptionId: args.prescriptionId || ctx.pageContext?.prescriptionId,
@@ -1729,6 +1794,12 @@ async function prepare_update_prescription(ctx, args) {
     UMRNo: resolved.UMRNo,
     patientName: resolved.name,
     prescriptionId: visit.prescriptionId,
+    snapshot: visitFingerprint(
+      await ctx.tenantDb
+        .model("Prescription")
+        .findOne({ hospitalId: ctx.hospitalId, prescriptionId: visit.prescriptionId })
+        .lean(),
+    ),
     patch: {
       medicineData: nextMedicines,
       diagnosticData: nextLabs,
@@ -1866,6 +1937,17 @@ async function execute_update_prescription(ctx, args) {
     };
   }
 
+  if (
+    pending.payload.snapshot &&
+    visitFingerprint(current.toObject()) !== pending.payload.snapshot
+  ) {
+    clearDraft(ctx.hospitalId, actorId(ctx));
+    return {
+      error:
+        "This visit was changed after the draft was made, so nothing was saved. Please ask again.",
+    };
+  }
+
   const patch = pending.payload.patch || {};
   const updated = await Prescription.findOneAndUpdate(
     { _id: current._id },
@@ -1926,6 +2008,14 @@ async function execute_update_prescription(ctx, args) {
   };
 }
 
+function localYmd(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Actions being written right now, so a second Confirm cannot run them again. */
+const running = new Set();
+
 async function executeReadyAction(ctx, actionId) {
   const pending = getByActionId(actionId, ctx.hospitalId, actorId(ctx));
   if (!pending || pending.status !== "ready") {
@@ -1943,7 +2033,15 @@ async function executeReadyAction(ctx, actionId) {
   };
   const fn = map[pending.type];
   if (!fn) return { error: `Unknown action type ${pending.type}` };
-  return fn(ctx, { actionId });
+  if (running.has(actionId)) {
+    return { error: "This action is already being saved." };
+  }
+  running.add(actionId);
+  try {
+    return await fn(ctx, { actionId });
+  } finally {
+    running.delete(actionId);
+  }
 }
 
 const ACTION_HANDLERS = {

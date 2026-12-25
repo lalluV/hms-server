@@ -12,6 +12,8 @@
  */
 
 const express = require("express");
+const { editMedicine } = require("../utils/aiMerge");
+const { patientContext } = require("./opdAi");
 const router = express.Router();
 const {
   applyEntitlementsNoTenantDb,
@@ -19,6 +21,11 @@ const {
 
 applyEntitlementsNoTenantDb(router, { moduleKey: "core" });
 const axios = require("axios");
+const {
+  NOTE_SECTION_ORDER,
+  ERA_NOTE_SECTION_ORDER,
+  mergeNoteWithOps,
+} = require("../utils/ipdAi");
 const {
   aiCompletionWithFallback,
 } = require("../utils/aiCompletionWithFallback");
@@ -58,60 +65,6 @@ const openaiApi = axios.create({
 /* ========================================================================== */
 /* Clinical Note Section Layout & Helper Functions                           */
 /* ========================================================================== */
-
-const NOTE_SECTION_ORDER = [
-  ["complaints", "Complaints"],
-  ["history", "History"],
-  ["examination", "Examination"],
-  ["diagnosis", "Diagnosis"],
-  ["advice", "Advice"],
-];
-
-const ERA_NOTE_SECTION_ORDER = [
-  ["complaints", "Chief complaints"],
-  ["history", "Past medical history"],
-  ["examination", "Systemic examination"],
-  ["diagnosis", "Provisional diagnosis"],
-  ["advice", "Advice"],
-  ["allergies", "Allergies"],
-];
-
-const NOTE_SECTION_ALIASES = {
-  complaints: "complaints",
-  complaint: "complaints",
-  chiefcomplaints: "complaints",
-  history: "history",
-  pasthistory: "history",
-  pastmedicalhistory: "history",
-  medicalhistory: "history",
-  examination: "examination",
-  physicalexamination: "examination",
-  systemicexamination: "examination",
-  diagnosis: "diagnosis",
-  provisionaldiagnosis: "diagnosis",
-  finaldiagnosis: "diagnosis",
-  advice: "advice",
-  doctorsadvice: "advice",
-  plan: "advice",
-  treatmentplan: "advice",
-  assessment: "advice",
-  assessmentandplan: "advice",
-  allergies: "allergies",
-  allergy: "allergies",
-  chiefcomplaintshistoryofpresentillness: "complaints",
-};
-
-const NOTE_LABEL_TO_KEY = {
-  ...Object.fromEntries(
-    NOTE_SECTION_ORDER.map(([key, label]) => [label.toLowerCase(), key]),
-  ),
-  advice: "advice",
-  "doctor's advice": "advice",
-  "doctors advice": "advice",
-  ...Object.fromEntries(
-    ERA_NOTE_SECTION_ORDER.map(([key, label]) => [label.toLowerCase(), key]),
-  ),
-};
 
 function itemOrigin(item) {
   const raw = String(item?.origin || "").toLowerCase();
@@ -170,13 +123,14 @@ function matchesMedicine(med, query) {
   const cleanA = cleanMedName(rawA);
   const cleanB = cleanMedName(rawB);
   if (!cleanA || !cleanB) return false;
-  if (cleanA === cleanB) return true;
-
-  if (cleanA.length >= 3 && cleanB.length >= 3) {
-    if (cleanA.startsWith(cleanB) || cleanB.startsWith(cleanA)) return true;
-    if (cleanA.includes(cleanB) || cleanB.includes(cleanA)) return true;
+  // Never match on part of a name, or across two different strengths:
+  // that stops or removes the wrong drug.
+  const strengthA = rawA.match(/\d+(?:\.\d+)?/)?.[0];
+  const strengthB = rawB.match(/\d+(?:\.\d+)?/)?.[0];
+  if (strengthA && strengthB && Number(strengthA) !== Number(strengthB)) {
+    return false;
   }
-  return false;
+  return cleanA === cleanB;
 }
 
 function cleanLabName(raw) {
@@ -205,111 +159,6 @@ function matchesLab(test, query) {
     if (cleanA.includes(cleanB) || cleanB.includes(cleanA)) return true;
   }
   return false;
-}
-
-function parseComposedNoteSections(noteText) {
-  const text = String(noteText || "").trim();
-  if (!text) return {};
-  const sections = {};
-  let currentKey = null;
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = String(rawLine || "").trim();
-    if (!line) continue;
-    const headerMatch = line.match(/^([A-Za-z][A-Za-z'& ]*):\s*(.*)$/);
-    if (headerMatch) {
-      const label = headerMatch[1].trim().toLowerCase();
-      const key =
-        NOTE_LABEL_TO_KEY[label] ||
-        NOTE_SECTION_ALIASES[label.replace(/[^a-z]/g, "")];
-      if (key) {
-        currentKey = key;
-        if (!sections[currentKey]) sections[currentKey] = [];
-        const inline = headerMatch[2]?.trim();
-        if (inline) {
-          sections[currentKey].push(inline.replace(/^[•\-*]\s*/, "").trim());
-        }
-        continue;
-      }
-    }
-    if (!currentKey) continue;
-    const item = line.replace(/^[•\-*]\s*/, "").trim();
-    if (item) sections[currentKey].push(item);
-  }
-  return sections;
-}
-
-function composeNoteFromSections(sections, sectionOrder = NOTE_SECTION_ORDER) {
-  if (!sections || typeof sections !== "object") return "";
-  const blocks = [];
-  for (const [key, label] of sectionOrder) {
-    const raw = sections[key];
-    const items = Array.isArray(raw)
-      ? raw
-      : typeof raw === "string" && raw.trim()
-        ? [raw.trim()]
-        : [];
-    const cleanItems = items.filter(Boolean);
-    if (cleanItems.length > 0) {
-      blocks.push(`${label}:\n${cleanItems.map((i) => `• ${i}`).join("\n")}`);
-    }
-  }
-  return blocks.join("\n\n");
-}
-
-function mergeNoteWithOps(
-  currentNoteText,
-  noteOps,
-  sectionOrder = NOTE_SECTION_ORDER,
-) {
-  const ops = Array.isArray(noteOps) ? noteOps : [];
-  if (!ops.length) return String(currentNoteText || "");
-
-  const existingSections = parseComposedNoteSections(currentNoteText);
-  const isStructured = Object.keys(existingSections).length > 0;
-  const sections = { ...existingSections };
-
-  for (const op of ops) {
-    const key =
-      NOTE_SECTION_ALIASES[
-        String(op?.section || "")
-          .toLowerCase()
-          .replace(/[^a-z]/g, "")
-      ];
-    if (!key) continue;
-    const text = String(op?.text || op?.target || "").trim();
-    if (!text) continue;
-    const list = sections[key] ? [...sections[key]] : [];
-    if (String(op.action).toLowerCase() === "remove") {
-      const idx = list.findIndex((b) => b.toLowerCase() === text.toLowerCase());
-      if (idx >= 0) list.splice(idx, 1);
-    } else if (!list.some((b) => b.toLowerCase() === text.toLowerCase())) {
-      const withoutNil =
-        text.toLowerCase() === "nil"
-          ? list
-          : list.filter((b) => b.toLowerCase() !== "nil");
-      withoutNil.push(text);
-      sections[key] = withoutNil;
-      continue;
-    }
-    sections[key] = list;
-  }
-
-  if (isStructured) {
-    return (
-      composeNoteFromSections(sections, sectionOrder) ||
-      String(currentNoteText || "")
-    );
-  }
-
-  const appended = sectionOrder
-    .filter(([key]) => sections[key]?.length)
-    .map(
-      ([key, label]) =>
-        `${label}:\n${sections[key].map((item) => `• ${item}`).join("\n")}`,
-    );
-  if (!appended.length) return String(currentNoteText || "");
-  const base = String(currentNoteText || "").trim();
-  return base ? `${base}\n\n${appended.join("\n\n")}` : appended.join("\n\n");
 }
 
 /* ========================================================================== */
@@ -412,8 +261,10 @@ function mergeInpatientChartDelta(
     /\b(?:stop|discontinue|hold|cancel|omit)\s+(?:the\s+|current\s+|this\s+)?(?:med|meds|medicine|medicines|medication|medications)\b/i.test(
       instrText,
     );
+  // Only a bare "stop all medicines": any negation or exception is left to
+  // the listed operations.
   const isStopAllMeds =
-    /\b(?:stop|discontinue|hold|cancel|omit)\s+(?:all\s+)(?:med|meds|medicine|medicines|medication|medications)\b/i.test(
+    /^\s*(?:please\s+)?(?:stop|discontinue|hold|cancel|omit)\s+all\s+(?:the\s+|current\s+)?(?:med|meds|medicine|medicines|medication|medications)\s*[.!]?\s*$/i.test(
       instrText,
     );
 
@@ -514,9 +365,11 @@ function mergeInpatientChartDelta(
         Array.isArray(op.steps) && op.steps.length > 0
           ? op.steps
           : [op.medicine];
+      const previous =
+        activeIdx >= 0 && stepsToInsert.length === 1 ? medicines[activeIdx] : null;
       const formattedSteps = stepsToInsert.map((step) => ({
-        ...step,
-        duration: isEra ? "" : step.duration || "",
+        ...(previous ? editMedicine(previous, step) : step),
+        duration: isEra ? "" : step.duration || previous?.duration || "",
         generic_name: "",
         action: "add",
         origin: "review",
@@ -528,6 +381,12 @@ function mergeInpatientChartDelta(
       if (activeIdx >= 0) {
         const prev = medicines[activeIdx];
         if (itemOrigin(prev) === "visit") {
+          // The running order is stopped as the changed one is added.
+          medicines.splice(activeIdx, 1, {
+            ...prev,
+            action: "stop",
+            origin: "visit",
+          });
           medicines.splice(addedMedIndex, 0, ...formattedSteps);
           addedMedIndex += formattedSteps.length;
         } else {
@@ -925,19 +784,14 @@ router.post("/review-followup", async (req, res) => {
     const systemContent = isEra
       ? `${OPD_PARSE_CLINICAL_NOTE_SYSTEM_PROMPT}\n${ERA_REVIEW_FOLLOWUP_SYSTEM_ADDENDUM}`
       : `${INPATIENT_CLINICAL_NOTE_SYSTEM_PROMPT}\n${IPD_REVIEW_FOLLOWUP_SYSTEM_ADDENDUM}`;
-    const userPrompt = buildInpatientReviewFollowUpUserPrompt(
-      instruction,
-      chart,
-      isEra,
-    );
+    const userPrompt =
+      buildInpatientReviewFollowUpUserPrompt(instruction, chart, isEra) +
+      patientContext(req.body);
 
     const followUpMessages = [
       { role: "system", content: systemContent },
       { role: "user", content: userPrompt },
     ];
-
-    console.log(`=== [${isEra ? "ERA" : "IPD"} AI FOLLOW-UP INPUT] ===`);
-    console.log("Instruction:", instruction);
 
     let response;
     try {
@@ -1016,15 +870,6 @@ router.post("/review-followup", async (req, res) => {
           instruction,
         });
 
-    console.log(`=== [${isEra ? "ERA" : "IPD"} AI FINAL RESULT] ===`);
-    console.log(
-      "Medicines:",
-      merged.medicines.map((m) => m.name),
-    );
-    console.log(
-      "Labs:",
-      merged.labTests.map((t) => (typeof t === "string" ? t : t?.name)),
-    );
 
     const result = {
       medicines: merged.medicines,
@@ -1039,6 +884,7 @@ router.post("/review-followup", async (req, res) => {
       eraManualExam: merged.eraManualExam || null,
       medicinesToApply: merged.medicines,
       labTestsToApply: merged.labTests
+        .filter((t) => String(t?.action || "add").toLowerCase() !== "stop")
         .map((t) => (typeof t === "string" ? t : t?.name || ""))
         .filter(Boolean),
       proceduresToApply: merged.procedures
@@ -1074,7 +920,7 @@ router.post("/review-followup", async (req, res) => {
  * Live plain-text token stream confirming doctor's instruction in real-time.
  */
 router.post("/review-followup/reply-stream", async (req, res) => {
-  const { instruction, currentChart, clinicalSetting = "ipd" } = req.body || {};
+  const { instruction, clinicalSetting = "ipd" } = req.body || {};
 
   if (!instruction || typeof instruction !== "string" || !instruction.trim()) {
     res.status(400).end("instruction is required");

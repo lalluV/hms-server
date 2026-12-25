@@ -1,4 +1,6 @@
 const mongoose = require("mongoose");
+const { branchPatientPlugin } = require("./branchPatients");
+const { branchPricePlugin } = require("./branchPrices");
 
 /**
  * Define all tenant model schemas
@@ -13,6 +15,7 @@ const counterSchema = new mongoose.Schema({
 
 const patientSchema = new mongoose.Schema(
   {
+    outsideReports: [mongoose.Schema.Types.Mixed],
     UMRNo: {
       type: String,
       required: false,
@@ -29,12 +32,13 @@ const patientSchema = new mongoose.Schema(
     email: { type: String },
     street_address: { type: String },
     city: { type: String },
-    state: { type: String, default: "Telangana" },
-    postal_code: { type: String, default: "506002" },
+    state: { type: String },
+    postal_code: { type: String },
     country: { type: String, default: "India" },
     emergency_contact_name: { type: String },
     emergency_contact_relationship: { type: String },
     emergency_phone: { type: String },
+    emergency_email: { type: String },
     emergency_signature: { type: String },
 
     // Permanent Baseline Medical History
@@ -67,6 +71,7 @@ const patientSchema = new mongoose.Schema(
   { strict: true, timestamps: true },
 );
 
+patientSchema.plugin(branchPatientPlugin);
 patientSchema.index({ hospitalId: 1, phone: 1 });
 patientSchema.index({ hospitalId: 1, UMRNo: 1 }, { unique: true });
 patientSchema.index({ hospitalId: 1, name: 1 });
@@ -119,8 +124,8 @@ patientSchema.pre("save", async function (next) {
 // Staff Schema
 const staffSchema = new mongoose.Schema(
   {
-    id: { type: String, unique: true, required: true },
-    userId: { type: String, unique: true },
+    id: { type: String, required: true },
+    userId: { type: String },
     password: { type: String },
     loginPassword: { type: String, select: false },
     name: { type: String, required: true },
@@ -138,6 +143,8 @@ const staffSchema = new mongoose.Schema(
     department: { type: String },
     imgUrl: { type: String },
     signatureUrl: { type: String },
+    passwordChangedAt: { type: Date },
+    passwordKeepIat: { type: Number },
     hospitalId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Hospital",
@@ -166,6 +173,17 @@ const staffSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true },
 );
+
+// A doctor can charge a different fee in each branch.
+staffSchema.plugin(branchPricePlugin, { fields: ["opCharges", "ipCharges"] });
+
+// Staff IDs only need to be unique inside one hospital.
+staffSchema.index({ hospitalId: 1, id: 1 }, { unique: true });
+staffSchema.index(
+  { hospitalId: 1, userId: 1 },
+  { unique: true, partialFilterExpression: { userId: { $type: "string" } } },
+);
+
 
 /**
  * Drop indexes that break shared-database registration:
@@ -263,6 +281,7 @@ function registerTenantModels(connection) {
         dischargeSummary: { type: String },
         dischargeSummaryType: { type: String, default: "standard" },
         dischargeSummaryTimestamp: { type: Date },
+        signedVersions: [mongoose.Schema.Types.Mixed],
         dischargeSummaryStatus: { type: String, default: "draft" },
         dischargeSummaryMeta: mongoose.Schema.Types.Mixed,
       });
@@ -283,6 +302,7 @@ function registerTenantModels(connection) {
 
   // Register Staff model
   if (!connection.models.Staff) {
+    require("./staffStatusCache").watch(staffSchema);
     connection.model("Staff", staffSchema);
   } else {
     if (!connection.models.Staff.schema.paths.loginPassword) {
@@ -311,6 +331,8 @@ function registerTenantModels(connection) {
     { name: "Leave", path: "../models/Leave" },
     { name: "Holiday", path: "../models/Holiday" },
     { name: "Expense", path: "../models/Expense" },
+    { name: "CashClosing", path: "../models/CashClosing" },
+    { name: "ReferralPayout", path: "../models/ReferralPayout" },
     { name: "Adjustment", path: "../models/Adjustment" },
     { name: "PharmacyReceipt", path: "../models/PharmacyReceipt" },
     { name: "DiagnosticsReceipt", path: "../models/DiagnosticsReceipt" },
@@ -326,6 +348,7 @@ function registerTenantModels(connection) {
     { name: "InsuranceTariff", path: "../models/InsuranceTariff" },
     { name: "InsuranceExclusion", path: "../models/InsuranceExclusion" },
     { name: "InsuranceSettings", path: "../models/InsuranceSettings" },
+    { name: "InsuranceClaim", path: "../models/InsuranceClaim" },
     { name: "Vendor", path: "../models/Vendor" },
     { name: "Stamp", path: "../models/Stamp" },
     { name: "NurseDesc", path: "../models/NurseDesc" },
@@ -387,6 +410,8 @@ const TENANT_MODELS = [
   "Leave",
   "Holiday",
   "Expense",
+  "CashClosing",
+  "ReferralPayout",
   "Adjustment",
   "PharmacyReceipt",
   "DiagnosticsReceipt",
@@ -399,6 +424,7 @@ const TENANT_MODELS = [
   "InsuranceTariff",
   "InsuranceExclusion",
   "InsuranceSettings",
+  "InsuranceClaim",
   "Vendor",
   "Stamp",
   "NurseDesc",
@@ -412,33 +438,13 @@ const TENANT_MODELS = [
   "DischargeSummary",
   "DischargeDraft",
   "Branch",
+  "Certificate",
   "ActivityLog",
 ];
-
-/**
- * Helper function to get a model from a tenant connection
- * @param {mongoose.Connection} connection - Tenant database connection
- * @param {string} modelName - Name of the model to get
- * @returns {mongoose.Model} The model instance
- */
-function getTenantModel(connection, modelName) {
-  if (!connection) {
-    throw new Error("Tenant connection is required");
-  }
-
-  if (!connection.models[modelName]) {
-    throw new Error(
-      `Model ${modelName} is not registered on this connection. Please check registerTenantModels().`,
-    );
-  }
-
-  return connection.models[modelName];
-}
 
 module.exports = {
   registerTenantModels,
   dropLegacyGlobalUmrIndex,
-  getTenantModel,
   TENANT_MODELS,
   // Export schemas for reference
   schemas: {

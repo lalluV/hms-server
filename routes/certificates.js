@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utils/text");
 const express = require("express");
 const router = express.Router();
 const Certificate = require("../models/Certificate");
@@ -26,10 +27,10 @@ router.get("/", async (req, res) => {
 
     if (search) {
       filter.$or = [
-        { patientName: { $regex: search, $options: "i" } },
-        { UMRNo: { $regex: search, $options: "i" } },
-        { certificateNumber: { $regex: search, $options: "i" } },
-        { doctorName: { $regex: search, $options: "i" } },
+        { patientName: { $regex: escapeRegex(search), $options: "i" } },
+        { UMRNo: { $regex: escapeRegex(search), $options: "i" } },
+        { certificateNumber: { $regex: escapeRegex(search), $options: "i" } },
+        { doctorName: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 
@@ -69,7 +70,7 @@ router.get("/prefill-ipd/:admissionId", async (req, res) => {
     const hospitalId = req.hospitalId;
     const { admissionId } = req.params;
 
-    const prefill = await prefillIpdEssentialityData(hospitalId, admissionId);
+    const prefill = await prefillIpdEssentialityData(hospitalId, admissionId, req.tenantDb);
     res.json({
       success: true,
       data: prefill,
@@ -176,9 +177,15 @@ router.post("/", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const hospitalId = req.hospitalId;
+    // Owner and number never change; a cancelled certificate stays cancelled.
+    const { _id, hospitalId: _h, certificateNumber, createdAt, updatedAt, ...changes } = req.body || {};
+    const current = await Certificate.findOne({ _id: req.params.id, hospitalId }).lean();
+    if (current?.status === "cancelled") {
+      return res.status(409).json({ message: "This certificate is cancelled. Issue a new one." });
+    }
     const certificate = await Certificate.findOneAndUpdate(
       { _id: req.params.id, hospitalId },
-      { $set: req.body },
+      { $set: changes },
       { new: true }
     );
 

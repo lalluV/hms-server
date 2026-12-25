@@ -20,7 +20,9 @@ router.post("/suggest", async (req, res) => {
     let doctorIds = await resolveRequestDoctorIds(req);
     if (req.body?.doctorId) {
       const explicitId = String(req.body.doctorId).trim();
-      if (explicitId && !doctorIds.includes(explicitId)) {
+      // A doctor sees their own practice; assistants may ask for the doctor
+      // they are working with.
+      if (explicitId && req.user?.type !== "Doctor" && !doctorIds.includes(explicitId)) {
         doctorIds = [explicitId, ...doctorIds];
       }
     }

@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utils/text");
 // routes/masterMedicines.js
 const express = require("express");
 const router = express.Router();
@@ -38,11 +39,11 @@ router.get("/", async (req, res) => {
     // Search filter
     if (search) {
       query.$or = [
-        { item_code: { $regex: search, $options: "i" } },
-        { generic_name: { $regex: search, $options: "i" } },
-        { generic_name2: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { manufacturer: { $regex: search, $options: "i" } },
+        { item_code: { $regex: escapeRegex(search), $options: "i" } },
+        { generic_name: { $regex: escapeRegex(search), $options: "i" } },
+        { generic_name2: { $regex: escapeRegex(search), $options: "i" } },
+        { description: { $regex: escapeRegex(search), $options: "i" } },
+        { manufacturer: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 
@@ -312,10 +313,11 @@ router.get("/search/autocomplete", async (req, res) => {
     if (!q || q.length < 2) {
       return res.json({ results: [] });
     }
+    const capped = Math.min(Math.max(parseInt(limit) || 20, 1), 50);
 
     try {
       // Try Meilisearch first
-      const searchResults = await searchMasterMedicines(q, parseInt(limit), {
+      const searchResults = await searchMasterMedicines(q, capped, {
         active: active === "true" || active === true,
         type: type,
       });
@@ -358,11 +360,11 @@ router.get("/search/autocomplete", async (req, res) => {
     const query = {
       active: active === "true" || active === true,
       $or: [
-        { item_code: { $regex: q, $options: "i" } },
-        { generic_name: { $regex: q, $options: "i" } },
-        { generic_name2: { $regex: q, $options: "i" } },
-        { description: { $regex: q, $options: "i" } },
-        { manufacturer: { $regex: q, $options: "i" } },
+        { item_code: { $regex: escapeRegex(q), $options: "i" } },
+        { generic_name: { $regex: escapeRegex(q), $options: "i" } },
+        { generic_name2: { $regex: escapeRegex(q), $options: "i" } },
+        { description: { $regex: escapeRegex(q), $options: "i" } },
+        { manufacturer: { $regex: escapeRegex(q), $options: "i" } },
       ],
     };
 
@@ -371,7 +373,7 @@ router.get("/search/autocomplete", async (req, res) => {
     }
 
     const medicines = await MasterMedicine.find(query)
-      .limit(parseInt(limit))
+      .limit(capped)
       .select(
         "item_code generic_name generic_name2 manufacturer pack type description hsn_code _id"
       )

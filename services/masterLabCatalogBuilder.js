@@ -61,6 +61,11 @@ const INDIAN_UNIT_ALIASES = new Map(
 );
 
 const INDIAN_UNIT_RULES = [
+  // Narrow names first: the general blood rules below would swallow them.
+  { pattern: /\b(hba1c|glycated|glycosylated)\b/i, units: "%" },
+  { pattern: /\b(mchc)\b|mean corpuscular (hemoglobin|haemoglobin) concentration/i, units: "g/dL" },
+  { pattern: /\b(mch)\b|mean corpuscular (hemoglobin|haemoglobin)/i, units: "pg" },
+  { pattern: /^(?!.*urine).*\b(hemoglobin|haemoglobin|albumin|globulin|total protein)\b/i, units: "g/dL" },
   { pattern: /\b(platelet|plt)\b/i, units: "lakhs/cumm" },
   { pattern: /\b(wbc|leukocyte|leucocyte|tlc|white blood)\b/i, units: "cells/cumm" },
   { pattern: /\b(rbc|red blood cell|erythrocyte count)\b/i, units: "millions/cumm" },
@@ -461,6 +466,10 @@ function findCuration(name, index) {
 
   const withoutParenthetical = normalizeLookup(String(name).replace(/\([^)]*\)/g, " "));
   if (index.has(withoutParenthetical)) return index.get(withoutParenthetical);
+
+  // A urine or fluid test must not borrow the blood test's identity.
+  const specimen = /\b(urine|urinary|csf|fluid|stool|semen)\b/;
+  if (specimen.test(normalized)) return null;
 
   let bestMatch = null;
   for (const [aliasKey, entry] of index.entries()) {
@@ -963,18 +972,8 @@ async function buildMasterLabCatalog({
 }
 
 module.exports = {
-  DEFAULT_FILES,
-  GROUPS,
   buildMasterLabCatalog,
-  choosePreferredFormats,
-  compactCodeFromName,
-  generateDeterministicCodes,
   inferIndianUnits,
-  normalizeIndianUnit,
-  normalizeDiagnosticRows,
   normalizeLookup,
   normalizeParameterRows,
-  readWorkbookRows,
-  slugifyCode,
-  titleCaseClinical,
 };

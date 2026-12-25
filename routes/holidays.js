@@ -1,114 +1,77 @@
 const express = require("express");
 const router = express.Router();
+const { byIdOr } = require("../utils/reference");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { isDay } = require("../utils/localDate");
+const { raisedBy } = require("../utils/staffName");
+const { handle, refuse } = require("../utils/routeHelpers");
 
 applyTenantEntitlements(router, { moduleKey: "hr" });
 
-// Get all holidays
-router.get("/", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holidays = await Holiday.find({ hospitalId: req.hospitalId });
-    res.json(holidays);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+const tidy = (value) => String(value ?? "").trim().replace(/\s+/g, " ");
 
-// Get holiday by ID
-router.get("/:id", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holiday = await Holiday.findOne({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!holiday) {
-      return res.status(404).json({ message: "Holiday not found" });
-    }
-    res.json(holiday);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+/** Checks a holiday and works out its weekday from the date. */
+async function checkHoliday(req, current = {}) {
+  const source = { ...current, ...req.body };
+  const holiday = {
+    occasion: tidy(source.occasion),
+    holidayDate: String(source.holidayDate ?? "").slice(0, 10),
+    typeOfHoliday: tidy(source.typeOfHoliday),
+    description: tidy(source.description),
+  };
+  if (!holiday.occasion) throw refuse(400, "Enter the name of the holiday");
+  if (holiday.occasion.length > 100) throw refuse(400, "The name is too long");
+  if (!isDay(holiday.holidayDate)) throw refuse(400, "Choose the date of the holiday");
+  const rows = await req.tenantDb.model("Holiday").find({
+    hospitalId: req.hospitalId, holidayDate: holiday.holidayDate, ...(current._id ? { _id: { $ne: current._id } } : {}),
+  }).select("occasion").lean();
+  if (rows.some((row) => tidy(row.occasion).toLowerCase() === holiday.occasion.toLowerCase())) {
+    throw refuse(409, "This holiday is already on the list");
   }
-});
+  holiday.day = new Date(`${holiday.holidayDate}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
+  return holiday;
+}
+const findHoliday = async (req) => {
+  const holiday = await req.tenantDb.model("Holiday").findOne(byIdOr("id", req.params.id, req.hospitalId)).lean();
+  if (!holiday) throw refuse(404, "Holiday not found");
+  return holiday;
+};
 
-// Create new holiday
-router.post("/", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holiday = new Holiday({ ...req.body, hospitalId: req.hospitalId });
-    const newHoliday = await holiday.save();
-    res.status(201).json(newHoliday);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
+router.get("/", handle("Holidays could not be loaded.", async (req, res) => {
+  res.json(await req.tenantDb.model("Holiday").find({ hospitalId: req.hospitalId }).sort({ holidayDate: 1 }).lean());
+}));
 
-// Update holiday
-router.put("/:id", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holiday = await Holiday.findOneAndUpdate(
-      { id: req.params.id, hospitalId: req.hospitalId },
-      req.body,
-      { new: true }
-    );
-    if (!holiday) {
-      return res.status(404).json({ message: "Holiday not found" });
-    }
-    res.json(holiday);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
+router.get("/date-range", handle("Holidays could not be loaded.", async (req, res) => {
+  const { startDate, endDate } = req.query;
+  if (!isDay(startDate) || !isDay(endDate)) throw refuse(400, "Choose a valid start and end date");
+  res.json(await req.tenantDb.model("Holiday")
+    .find({ hospitalId: req.hospitalId, holidayDate: { $gte: startDate, $lte: endDate } }).sort({ holidayDate: 1 }).lean());
+}));
 
-// Delete holiday
-router.delete("/:id", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holiday = await Holiday.findOneAndDelete({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!holiday) {
-      return res.status(404).json({ message: "Holiday not found" });
-    }
-    res.json({ message: "Holiday deleted" });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.get("/:id", handle("The holiday could not be loaded.", async (req, res) => {
+  res.json(await findHoliday(req));
+}));
 
-// Get holidays by type
-router.get("/type/:type", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const holidays = await Holiday.find({
-      type: req.params.type,
-      hospitalId: req.hospitalId,
-    });
-    res.json(holidays);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.post("/", handle("The holiday could not be saved.", async (req, res) => {
+  const holiday = await checkHoliday(req);
+  res.status(201).json(await req.tenantDb.model("Holiday").create({
+    ...holiday, modifiedBy: await raisedBy(req), hospitalId: req.hospitalId,
+  }));
+}));
 
-// Get holidays by date range
-router.get("/date-range", async (req, res) => {
-  try {
-    const Holiday = req.tenantDb.model("Holiday");
-    const { startDate, endDate } = req.query;
-    const holidays = await Holiday.find({
-      date: {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
-      },
-      hospitalId: req.hospitalId,
-    });
-    res.json(holidays);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.put("/:id", handle("The holiday could not be changed.", async (req, res) => {
+  const current = await findHoliday(req);
+  res.json(await req.tenantDb.model("Holiday").findOneAndUpdate(
+    { _id: current._id, hospitalId: req.hospitalId },
+    { $set: await checkHoliday(req, current), $push: { modifiedBy: { $each: await raisedBy(req) } } },
+    { new: true },
+  ));
+}));
+
+router.delete("/:id", handle("The holiday could not be deleted.", async (req, res) => {
+  const current = await findHoliday(req);
+  await req.tenantDb.model("Holiday").deleteOne({ _id: current._id, hospitalId: req.hospitalId });
+  res.json({ message: "Holiday deleted" });
+}));
 
 module.exports = router;

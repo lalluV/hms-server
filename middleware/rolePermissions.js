@@ -100,7 +100,7 @@ function requireAssignableRole(roleFromRequest = (req) => req.body?.type) {
 }
 
 function requireCanManageTargetStaff(options = {}) {
-  const { lookup = "employeeId", allowSelf = false } = options;
+  const { lookup = "employeeId", allowSelf = false, allowed = canManageTargetRole } = options;
 
   return async (req, res, next) => {
     try {
@@ -128,7 +128,7 @@ function requireCanManageTargetStaff(options = {}) {
         return next();
       }
 
-      if (!actor.isMasterAdmin && !canManageTargetRole(actor.type, target.type)) {
+      if (!actor.isMasterAdmin && !allowed(actor.type, target.type)) {
         return res.status(403).json({
           code: "TARGET_ROLE_DENIED",
           message: "You cannot manage this staff member.",

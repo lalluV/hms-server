@@ -1,12 +1,11 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const certificateSchema = new mongoose.Schema(
   {
     certificateNumber: {
       type: String,
       required: true,
-      unique: true,
-      index: true,
     },
     hospitalId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -115,7 +114,11 @@ const certificateSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+certificateSchema.index({ hospitalId: 1, certificateNumber: 1 }, { unique: true });
 certificateSchema.index({ hospitalId: 1, type: 1, issuedDate: -1 });
 certificateSchema.index({ hospitalId: 1, UMRNo: 1 });
+
+// Belongs to the branch it was made in; without one, to the main branch.
+certificateSchema.plugin(branchFieldPlugin, { readAll: true });
 
 module.exports = mongoose.model("Certificate", certificateSchema);

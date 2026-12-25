@@ -1,18 +1,11 @@
-const {
-  HOSPITAL_TZ,
-  eventDateExpr,
-  dayKeyExpr,
-  computeDashboardStatistics,
-} = require("./dashboardStats");
+/** The daily report: one day of the hospital, on screen and on WhatsApp. */
+const { calendarToday, computeDashboardStatistics } = require("./dashboardStats");
+const { duesByGroup, patientActivity, scopeFor } = require("./dashboardReport");
+const { dayBook } = require("./accountsService");
+const { isDay, localYmd } = require("../utils/localDate");
+const { round } = require("../utils/billBalance");
 
-const LAB_EXCLUDED_TYPES = [
-  "lab-purchase",
-  "lab-purchase-return",
-  "lab-Indent",
-  "lab-indent",
-];
-
-const CLOSED_ADMISSION_STATUSES = ["Discharged", "Expired", "LAMA", "Transferred"];
+const METHOD_NAMES = { cash: "Cash", UPI: "UPI", card: "Card", bank_transfer: "Bank transfer", cheque: "Cheque", not_recorded: "Not recorded" };
 
 function formatCurrency(amount = 0) {
   return new Intl.NumberFormat("en-IN", {
@@ -22,243 +15,155 @@ function formatCurrency(amount = 0) {
   }).format(Number(amount) || 0);
 }
 
-function calendarDate(targetDate = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: HOSPITAL_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(targetDate instanceof Date ? targetDate : new Date(targetDate));
-}
-
 function formatDigestDate(dateStr) {
   const [year, month, day] = dateStr.split("-").map(Number);
   const utc = new Date(Date.UTC(year, month - 1, day));
+  const show = (options) => new Intl.DateTimeFormat("en-GB", { ...options, timeZone: "UTC" }).format(utc);
   return {
-    formattedDate: new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(utc),
-    dayOfWeek: new Intl.DateTimeFormat("en-GB", {
-      weekday: "long",
-      timeZone: "UTC",
-    }).format(utc),
+    formattedDate: show({ day: "2-digit", month: "short", year: "numeric" }),
+    dayOfWeek: show({ weekday: "long" }),
   };
-}
-
-function hospitalMatch(hospitalId) {
-  const mongoose = require("mongoose");
-  const hospitalObjId = mongoose.Types.ObjectId.isValid(hospitalId)
-    ? new mongoose.Types.ObjectId(hospitalId)
-    : hospitalId;
-  return { hospitalId: { $in: [hospitalId, hospitalObjId] } };
-}
-
-function dayStages(primary, fallback, dateStr) {
-  return [
-    { $addFields: { eventDate: eventDateExpr(primary, fallback) } },
-    { $addFields: { dayKey: dayKeyExpr("$eventDate") } },
-    { $match: { dayKey: dateStr } },
-  ];
-}
-
-async function countOnDay(Model, match, primary, fallback, dateStr) {
-  const rows = await Model.aggregate([
-    { $match: match },
-    ...dayStages(primary, fallback, dateStr),
-    { $count: "total" },
-  ]);
-  return rows[0]?.total || 0;
 }
 
 /**
- * Today's operational digest. Money figures use the same calculation as the
- * dashboard "Today" view so WhatsApp and the dashboard stay in agreement.
+ * One day's figures. Bills use the dashboard's calculation and money uses the
+ * accounts day book, so all three always agree.
  */
-async function computeHospitalDailyDigest(tenantDb, hospitalId, targetDate = new Date()) {
-  const dateStr = calendarDate(targetDate || new Date());
-  const stats = await computeDashboardStatistics(
-    tenantDb,
-    hospitalId,
-    "today",
-    dateStr,
-  );
-
-  const Consultation = tenantDb.model("Consultation");
-  const DiagnosticsReceipt = tenantDb.model("DiagnosticsReceipt");
-  const PharmacyReceipt = tenantDb.model("PharmacyReceipt");
-  const Appointment = tenantDb.model("Appointment");
-  const IPAdmission = tenantDb.model("IPAdmission");
-  const Patient = tenantDb.model("Patient");
-  const match = hospitalMatch(hospitalId);
-
-  const [
-    consultations,
-    labBills,
-    pharmacyBills,
-    appointments,
-    admissions,
-    discharges,
-    inpatients,
-    registrations,
-  ] = await Promise.all([
-    countOnDay(Consultation, match, "$createdAt", "$date", dateStr),
-    countOnDay(
-      DiagnosticsReceipt,
-      { ...match, type: { $nin: LAB_EXCLUDED_TYPES } },
-      "$createdAt",
-      "$date",
-      dateStr,
-    ),
-    countOnDay(
-      PharmacyReceipt,
-      { ...match, type: { $in: ["pharmacy-sale", "pharmacy"] } },
-      "$createdAt",
-      "$date",
-      dateStr,
-    ),
-    countOnDay(Appointment, match, "$appointmentDate", "$createdAt", dateStr),
-    countOnDay(IPAdmission, match, "$admissionDate", "$createdAt", dateStr),
-    countOnDay(
-      IPAdmission,
-      { ...match, patient_status: { $in: CLOSED_ADMISSION_STATUSES } },
-      "$dischargeDate",
-      "$dischargedAt",
-      dateStr,
-    ),
-    IPAdmission.countDocuments({ ...match, patient_status: "Admitted" }),
-    countOnDay(Patient, match, "$createdAt", "$registration_date", dateStr),
+async function computeHospitalDailyDigest(tenantDb, hospitalId, targetDate = new Date(), { branch = {}, clinical = false } = {}) {
+  const date = isDay(targetDate) ? targetDate : localYmd(new Date(targetDate || Date.now()));
+  const scope = scopeFor(hospitalId, branch);
+  const isToday = date === calendarToday();
+  const [stats, activity, book, dues] = await Promise.all([
+    clinical ? {} : computeDashboardStatistics(tenantDb, hospitalId, "today", date, branch),
+    patientActivity(tenantDb, scope, date, date),
+    clinical ? null : dayBook(tenantDb, scope, date, date),
+    // Dues are only known as of now, so an older day does not show them.
+    clinical || !isToday ? null : duesByGroup(tenantDb, scope),
   ]);
 
   const streams = [
-    { id: "consultation", name: "Doctor Consultations", amount: stats.consultationRevenue || 0 },
-    { id: "lab", name: "Laboratory & Diagnostics", amount: stats.labRevenue || 0 },
-    { id: "procedures", name: "Procedures & Surgeries", amount: stats.procedureRevenue || 0 },
-    { id: "services", name: "Clinical Services", amount: stats.serviceRevenue || 0 },
-    { id: "pharmacy", name: "Pharmacy", amount: stats.pharmacyRevenue || 0 },
-    { id: "ward", name: "IPD Wards & Beds", amount: stats.wardRevenue || 0 },
-  ];
-
-  const grossCollections = Number(stats.totalRevenue) || 0;
-  const expenses = Number(stats.totalExpenses) || 0;
-  const { formattedDate, dayOfWeek } = formatDigestDate(dateStr);
+    { id: "consultation", name: "Consultation", amount: stats.consultationRevenue },
+    { id: "lab", name: "Lab & radiology", amount: stats.labRevenue },
+    { id: "procedures", name: "Procedures", amount: stats.procedureRevenue },
+    { id: "services", name: "Services", amount: stats.serviceRevenue },
+    { id: "pharmacy", name: "Pharmacy", amount: stats.pharmacyRevenue },
+    { id: "ward", name: "Ward", amount: stats.wardRevenue },
+  ].map((s) => ({ ...s, amount: round(Number(s.amount) || 0) }));
+  const billed = round(streams.reduce((sum, s) => sum + s.amount, 0));
+  const expenses = round(Number(stats.totalExpenses) || 0);
 
   return {
-    date: dateStr,
-    formattedDate,
-    dayOfWeek,
+    date,
+    isToday,
+    clinical,
+    ...formatDigestDate(date),
     timestamp: new Date().toISOString(),
-    streams,
-    activity: {
-      appointments,
-      consultations,
-      labBills,
-      pharmacyBills,
-      admissions,
-      discharges,
-      inpatients,
-      registrations,
+    streams: clinical ? [] : streams,
+    activity,
+    money: book && {
+      received: book.totals.in,
+      paidOut: book.totals.out,
+      net: book.totals.net,
+      byMethod: book.totals.byMethod,
+      bySource: book.totals.bySource,
     },
-    financials: {
-      grossCollections,
-      expenses,
-      netCollections: grossCollections - expenses,
-    },
+    toCollect: dues && round(dues.patient?.amount || 0),
+    // Names kept from the first version: these are bills made, not money received.
+    financials: { grossCollections: billed, expenses, netCollections: round(billed - expenses) },
   };
 }
 
-function moneyLine(label, amount) {
-  return `${label}: *${formatCurrency(amount)}*`;
-}
+const line = (label, value) => `${label}: *${value}*`;
+const rupees = (label, amount) => line(label, formatCurrency(amount));
+const count = (value) => String(Number(value) || 0);
 
-function countLine(label, count) {
-  return `${label}: *${Number(count) || 0}*`;
-}
+const ACTIVITY = [
+  ["registrations", "New patients"], ["visits", "OP visits"], ["appointments", "Appointments"], ["consultations", "Consultations"],
+  ["labBills", "Lab bills"], ["pharmacyBills", "Pharmacy bills"], ["admissions", "Admissions"], ["discharges", "Discharges"],
+  ["inpatients", "In hospital"],
+];
 
+/** WhatsApp text, one figure to a line. */
 function formatDailyDigestWhatsAppMessage(hospitalName, digest) {
-  const name = hospitalName || "Hospital";
-  const { formattedDate, dayOfWeek, streams, activity, financials } = digest;
-
-  // One metric per line — WhatsApp text preserves these newlines
-  const lines = [
-    `*${name}*`,
-    `Daily digest · ${dayOfWeek}, ${formattedDate}`,
-    ``,
-    `*Gross collections*`,
-    `*${formatCurrency(financials.grossCollections)}*`,
-    ``,
-    `*Department revenue*`,
-    ...streams.map((stream) => moneyLine(stream.name, stream.amount)),
-    ``,
-    moneyLine("Expenses", financials.expenses),
-    moneyLine("Net", financials.netCollections),
-    ``,
-    `*Today's activity*`,
-    countLine("Appointments", activity.appointments),
-    countLine("Consultations", activity.consultations),
-    countLine("Lab bills", activity.labBills),
-    countLine("Pharmacy bills", activity.pharmacyBills),
-    countLine("Admissions", activity.admissions),
-    countLine("Discharges", activity.discharges),
-    countLine("Inpatients", activity.inpatients),
-    countLine("Registrations", activity.registrations),
-  ];
-
+  const { streams, activity, financials, money, toCollect, clinical } = digest;
+  const lines = [`*${hospitalName || "Hospital"}*`, `Daily report · ${digest.dayOfWeek}, ${digest.formattedDate}`, ""];
+  if (!clinical) {
+    if (money) {
+      lines.push(
+        rupees("Money received", money.received),
+        ...money.byMethod.filter((m) => m.in > 0).map((m) => `${METHOD_NAMES[m.method] || m.method}: ${formatCurrency(m.in)}`),
+        rupees("Money paid out", money.paidOut),
+        rupees("Received less paid", money.net),
+        "",
+      );
+    }
+    lines.push(
+      rupees("Billed, paid or not", financials.grossCollections),
+      ...streams.filter((s) => s.amount).map((s) => `${s.name}: ${formatCurrency(s.amount)}`),
+      rupees("Expenses", financials.expenses),
+    );
+    if (typeof toCollect === "number") lines.push(rupees("To collect from patients", toCollect));
+    lines.push("");
+  }
+  lines.push(
+    "*Patients*",
+    ...ACTIVITY.filter(([key]) => !clinical || !["consultations", "pharmacyBills"].includes(key))
+      .map(([key, label]) => line(clinical && key === "labBills" ? "Lab reports" : label, count(activity[key]))),
+  );
   return lines.join("\n");
 }
 
 function formatDailyDigestCompactSummary(_hospitalName, digest) {
-  const { streams, financials } = digest;
-  // Fallback multi-line summary (session text only — not for template vars)
-  const lines = [
-    `Gross: ${formatCurrency(financials.grossCollections)}`,
-    ...streams.map(
-      (stream) => `${stream.name}: ${formatCurrency(stream.amount)}`,
-    ),
+  const { streams, financials, money } = digest;
+  return [
+    ...(money ? [`Received: ${formatCurrency(money.received)}`, `Paid out: ${formatCurrency(money.paidOut)}`] : []),
+    `Billed: ${formatCurrency(financials.grossCollections)}`,
+    ...streams.map((s) => `${s.name}: ${formatCurrency(s.amount)}`),
     `Expenses: ${formatCurrency(financials.expenses)}`,
-    `Net: ${formatCurrency(financials.netCollections)}`,
-  ];
-  return lines.join("\n");
+  ].join("\n");
 }
 
+const streamOf = (digest, id) => formatCurrency(digest.streams.find((s) => s.id === id)?.amount || 0);
+
 /**
- * Ordered body variables for the "daily_digest_detailed" Meta template.
- * Order must match the template text exactly ({{1}} … {{19}}).
+ * Ordered body variables for the older "daily_digest_detailed" Meta template.
+ * Its approved wording is fixed at Meta, so the order must stay {{1}} … {{19}}.
  */
 function buildDailyDigestTemplateParams(hospitalName, digest) {
-  const { formattedDate, dayOfWeek, streams, activity, financials } = digest;
-  const stream = (id) =>
-    formatCurrency(streams.find((s) => s.id === id)?.amount || 0);
-  const count = (value) => String(Number(value) || 0);
-
+  const { formattedDate, dayOfWeek, activity, financials } = digest;
   return [
     hospitalName || "Hospital",
     `${dayOfWeek}, ${formattedDate}`,
     formatCurrency(financials.grossCollections),
-    stream("consultation"),
-    stream("lab"),
-    stream("procedures"),
-    stream("services"),
-    stream("pharmacy"),
-    stream("ward"),
+    ...["consultation", "lab", "procedures", "services", "pharmacy", "ward"].map((id) => streamOf(digest, id)),
     formatCurrency(financials.expenses),
     formatCurrency(financials.netCollections),
-    count(activity.appointments),
-    count(activity.consultations),
-    count(activity.labBills),
-    count(activity.pharmacyBills),
-    count(activity.admissions),
-    count(activity.discharges),
-    count(activity.inpatients),
-    count(activity.registrations),
+    ...["appointments", "consultations", "labBills", "pharmacyBills", "admissions", "discharges", "inpatients", "registrations"].map((k) => count(activity[k])),
+  ];
+}
+
+/** Variables for the "daily_report" template; wording in docs/whatsapp-daily-report.md. */
+function buildDailyReportTemplateParams(hospitalName, digest) {
+  const { formattedDate, dayOfWeek, activity, financials, money } = digest;
+  const by = (...methods) => formatCurrency((money?.byMethod || []).filter((m) => methods.includes(m.method)).reduce((s, m) => s + m.in, 0));
+  return [
+    hospitalName || "Hospital",
+    `${dayOfWeek}, ${formattedDate}`,
+    formatCurrency(money?.received),
+    by("cash"), by("UPI"), by("card"), by("bank_transfer", "cheque", "not_recorded"),
+    formatCurrency(money?.paidOut),
+    formatCurrency(financials.grossCollections),
+    ...["consultation", "lab", "procedures", "services", "pharmacy", "ward"].map((id) => streamOf(digest, id)),
+    formatCurrency(financials.expenses),
+    typeof digest.toCollect === "number" ? formatCurrency(digest.toCollect) : "-",
+    ...["registrations", "visits", "appointments", "admissions", "discharges", "inpatients"].map((k) => count(activity[k])),
   ];
 }
 
 module.exports = {
   formatCurrency,
   buildDailyDigestTemplateParams,
+  buildDailyReportTemplateParams,
   computeHospitalDailyDigest,
   formatDailyDigestWhatsAppMessage,
   formatDailyDigestCompactSummary,

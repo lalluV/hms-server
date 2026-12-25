@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 /**
  * Who did which important action to which record. Rows are kept short: the
@@ -42,5 +43,8 @@ activityLogSchema.index({ at: 1 }, { expireAfterSeconds: KEEP_DAYS * 24 * 60 * 6
 activityLogSchema.index({ hospitalId: 1, at: -1 });
 activityLogSchema.index({ hospitalId: 1, umr: 1, at: -1 });
 activityLogSchema.index({ hospitalId: 1, recordId: 1, at: -1 });
+
+// Belongs to the branch it was made in; without one, to the main branch.
+activityLogSchema.plugin(branchFieldPlugin, { branchOptional: true });
 
 module.exports = mongoose.model("ActivityLog", activityLogSchema);

@@ -19,6 +19,7 @@ const pharmacyInventorySchema = new mongoose.Schema(
     item_code: { type: String, required: true, index: true },
     generic_name: { type: String },
     generic_name2: { type: String },
+    hsn_code: { type: String },
     pack: { type: String },
     manufacturer: { type: String },
     type: { type: String },

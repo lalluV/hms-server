@@ -43,4 +43,4 @@ function buildPublicViewUrl(kind, token, legacyBaseUrl) {
   return `${legacy}/view/${kind}/${encoded}`;
 }
 
-module.exports = { buildPublicViewUrl, getPublicLinkBase, PREFIX };
+module.exports = { buildPublicViewUrl };

@@ -373,8 +373,5 @@ async function aiCompletionWithFallback(
 
 module.exports = {
   aiCompletionWithFallback,
-  callGemini,
   callOpenAiFallback,
-  isTransientGeminiError,
-  openAiMessagesToGemini,
 };

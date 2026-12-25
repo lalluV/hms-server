@@ -1,9 +1,14 @@
+const { staffName } = require("../utils/staffName");
+const { rangeStart, rangeEnd } = require("../utils/localDate");
+const { byIdOr } = require("../utils/reference");
+const { escapeRegex } = require("../utils/text");
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter } = require("../utils/branchScope");
 
 const { rejectClinicalBilling } = require("../utils/clinicalMode");
+const { billProblem, saveReceipt } = require("../utils/finalBill");
 
 applyTenantEntitlements(router, { moduleKey: "ipd" });
 router.use(rejectClinicalBilling);
@@ -38,24 +43,20 @@ router.get("/", async (req, res) => {
       query.patientId = patientId;
     }
 
-    // Filter by date range
-    if (startDate && endDate) {
-      query.date = {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate),
-      };
-    } else if (startDate) {
-      query.date = { $gte: new Date(startDate) };
-    } else if (endDate) {
-      query.date = { $lte: new Date(endDate) };
+    // Filter by date range; receipts without a payment date fall back to creation.
+    if (startDate || endDate) {
+      const range = {};
+      if (startDate) range.$gte = new Date(startDate);
+      if (endDate) range.$lte = new Date(endDate);
+      query.$and = [{ $or: [{ date: range }, { date: null, createdAt: range }] }];
     }
 
     // Search filter
     if (search && search.length >= 2) {
       query.$or = [
-        { receiptId: { $regex: search, $options: "i" } },
-        { patientId: { $regex: search, $options: "i" } },
-        { patientName: { $regex: search, $options: "i" } },
+        { receiptId: { $regex: escapeRegex(search), $options: "i" } },
+        { patientId: { $regex: escapeRegex(search), $options: "i" } },
+        { patientName: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 
@@ -89,33 +90,19 @@ router.get("/", async (req, res) => {
   }
 });
 
-// Get advance receipt by ID
-router.get("/:id", async (req, res) => {
-  try {
-    const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
-    const receipt = await AdvanceReceipt.findOne({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!receipt) {
-      return res.status(404).json({ message: "Advance receipt not found" });
-    }
-    res.json(receipt);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
 
 // Create new advance receipt
 router.post("/", async (req, res) => {
   try {
-    const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
-    const receipt = new AdvanceReceipt({
-      ...req.body,
+    const problem = billProblem(req.body || {});
+    if (problem) return res.status(400).json({ message: problem });
+    const { receipt, existing } = await saveReceipt({
+      tenantDb: req.tenantDb,
       hospitalId: req.hospitalId,
+      user: { ...req.user, name: await staffName(req) },
+      body: req.body,
     });
-    const newReceipt = await receipt.save();
-    res.status(201).json(newReceipt);
+    res.status(existing ? 200 : 201).json(receipt);
   } catch (error) {
     res.status(400).json({ message: error.message });
   }
@@ -126,8 +113,8 @@ router.put("/:id", async (req, res) => {
   try {
     const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
     const receipt = await AdvanceReceipt.findOneAndUpdate(
-      { id: req.params.id, hospitalId: req.hospitalId },
-      req.body,
+      byIdOr("receiptId", req.params.id, req.hospitalId),
+      (({ billNumber, insurancePayments, ...rest }) => rest)(req.body),
       { new: true },
     );
     if (!receipt) {
@@ -143,10 +130,7 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
   try {
     const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
-    const receipt = await AdvanceReceipt.findOneAndDelete({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
+    const receipt = await AdvanceReceipt.findOneAndDelete(byIdOr("receiptId", req.params.id, req.hospitalId));
     if (!receipt) {
       return res.status(404).json({ message: "Advance receipt not found" });
     }
@@ -191,16 +175,33 @@ router.get("/date-range", async (req, res) => {
   try {
     const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
     const { startDate, endDate } = req.query;
+    if ([startDate, endDate].some((d) => Number.isNaN(Date.parse(d)))) {
+      return res.status(400).json({ message: "Choose a valid start and end date" });
+    }
     const receipts = await AdvanceReceipt.find(
       applyBranchFilter(req, {
         date: {
-          $gte: new Date(startDate),
-          $lte: new Date(endDate),
+          $gte: rangeStart(startDate),
+          $lte: rangeEnd(endDate),
         },
         hospitalId: req.hospitalId,
       }),
     );
     res.json(receipts);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// Get advance receipt by ID
+router.get("/:id", async (req, res) => {
+  try {
+    const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
+    const receipt = await AdvanceReceipt.findOne(byIdOr("receiptId", req.params.id, req.hospitalId));
+    if (!receipt) {
+      return res.status(404).json({ message: "Advance receipt not found" });
+    }
+    res.json(receipt);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

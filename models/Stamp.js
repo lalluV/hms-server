@@ -14,6 +14,8 @@ const stampSchema = new mongoose.Schema(
     category: { type: String, required: true },
     imageUrl: { type: String, required: true },
     createdBy: { type: String },
+    /** Only this branch prints it. Empty: every branch without its own. Not `branchId`, so every branch still sees it in the list. */
+    forBranch: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null },
     isActive: { type: Boolean, default: true },
     modifiedBy: [
       {

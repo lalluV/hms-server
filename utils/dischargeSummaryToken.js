@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { assertFresh } = require("./linkExpiry");
 
 /**
  * Signed token for public discharge summary view links.
@@ -112,6 +113,8 @@ function verifyDischargeSummaryToken(token) {
   if (!payload.h || !payload.u) {
     throw new Error("Invalid token payload.");
   }
+
+  assertFresh(payload.iat);
 
   return {
     hospitalId: payload.h,

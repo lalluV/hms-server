@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const dischargeSummarySchema = new mongoose.Schema(
   {
@@ -59,6 +60,7 @@ const dischargeSummarySchema = new mongoose.Schema(
     // Generated summary document state
     summary: { type: String },
     summaryType: { type: String, default: "standard" },
+    signedVersions: [mongoose.Schema.Types.Mixed],
     dischargeSummaryStatus: { type: String, default: "draft" },
     dischargeSummaryMeta: mongoose.Schema.Types.Mixed,
 
@@ -74,6 +76,7 @@ const dischargeSummarySchema = new mongoose.Schema(
 );
 
 dischargeSummarySchema.index({ hospitalId: 1, UMRNo: 1 });
+dischargeSummarySchema.index({ hospitalId: 1, dischargeSummaryStatus: 1 });
 // One summary per admission; existing duplicates must be merged before this index can build.
 dischargeSummarySchema.index(
   { hospitalId: 1, admissionId: 1 },
@@ -83,5 +86,8 @@ dischargeSummarySchema.index(
     name: "one_summary_per_admission",
   },
 );
+
+// Belongs to the branch it was made in; without one, to the main branch.
+dischargeSummarySchema.plugin(branchFieldPlugin, { readAll: true });
 
 module.exports = mongoose.model("DischargeSummary", dischargeSummarySchema);

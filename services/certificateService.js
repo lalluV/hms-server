@@ -4,6 +4,8 @@ const IPAdmission = require("../models/IPAdmission");
 const PharmacyReceipt = require("../models/PharmacyReceipt");
 const DiagnosticsReceipt = require("../models/DiagnosticsReceipt");
 const Hospital = require("../models/Hospital");
+const { chargedShare } = require("../utils/stayCharges");
+const { saleLines } = require("../utils/pharmacyReport");
 const { sendWhatsAppTextMessage } = require("../utils/whatsappCloud");
 
 /** Diagnosis text without the summary editor's formatting marks. */
@@ -26,31 +28,39 @@ async function generateCertificateNumber(hospitalId, type) {
   };
   const prefix = typePrefixMap[type] || "CRT";
 
-  const count = await Certificate.countDocuments({
+  // Follow the highest number issued, so a deleted record cannot cause a clash.
+  const [last] = await Certificate.find({
     hospitalId,
-    type,
-    createdAt: {
-      $gte: dayjs().startOf("year").toDate(),
-    },
-  });
-
-  const serial = String(count + 1).padStart(4, "0");
+    certificateNumber: new RegExp(`^${prefix}-${currentYear}-\\d+$`),
+  })
+    .sort({ certificateNumber: -1 })
+    .limit(1)
+    .lean();
+  const next = Number(last?.certificateNumber.split("-").pop() || 0) + 1;
+  const serial = String(next).padStart(4, "0");
   return `${prefix}-${currentYear}-${serial}`;
 }
 
 /**
  * Auto-populate IP admission data for 1-click Essentiality Certificate Form B
  */
-async function prefillIpdEssentialityData(hospitalId, admissionId) {
-  const admission = await IPAdmission.findOne({ _id: admissionId, hospitalId })
-    .populate("patientId")
+async function prefillIpdEssentialityData(hospitalId, admissionId, tenantDb) {
+  // Stays and bills live in the hospital's own database.
+  const from = (name, fallback) => (tenantDb ? tenantDb.model(name) : fallback);
+  const Stay = from("IPAdmission", IPAdmission);
+  const Sales = from("PharmacyReceipt", PharmacyReceipt);
+  const Labs = from("DiagnosticsReceipt", DiagnosticsReceipt);
+  const admission = await Stay.findOne({ _id: admissionId, hospitalId })
     .lean();
 
   if (!admission) {
     throw new Error("IP Admission record not found");
   }
 
-  const patient = admission.patientId || {};
+  const patient =
+    (await from("Patient", require("../models/Patient"))
+      .findById(admission.patientId)
+      .lean()) || {};
   const admissionDate = admission.admissionDate
     ? dayjs(admission.admissionDate).format("YYYY-MM-DD")
     : dayjs(admission.createdAt).format("YYYY-MM-DD");
@@ -58,53 +68,68 @@ async function prefillIpdEssentialityData(hospitalId, admissionId) {
     ? dayjs(admission.dischargeDate).format("YYYY-MM-DD")
     : dayjs().format("YYYY-MM-DD");
 
-  // Fetch pharmacy receipts billed during this IP stay
-  const pharmacyBills = await PharmacyReceipt.find({
+  // Bills of this stay; older ones carry only the patient's number.
+  const duringStay = {
     hospitalId,
-    $or: [{ admissionId: admission._id }, { UMRNo: admission.UMRNo }],
+    $or: [
+      { admissionId: String(admission._id) },
+      {
+        patientId: admission.UMRNo,
+        admissionId: { $in: [null, ""] },
+        visitType: { $in: ["IP", "OPTOIP"] },
+      },
+    ],
     createdAt: {
       $gte: dayjs(admissionDate).startOf("day").toDate(),
       $lte: dayjs(dischargeDate).endOf("day").toDate(),
     },
+  };
+  const cents = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+  const pharmacyBills = await Sales.find({
+    ...duringStay,
+    type: { $in: ["pharmacy-sale", "pharmacy-sale-return"] },
   }).lean();
 
-  const medicines = [];
-  let medicineTotal = 0;
-
+  // One line per medicine and batch: what was sold less what came back,
+  // at the price paid after discount.
+  const byBatch = new Map();
   for (const bill of pharmacyBills) {
-    const items = Array.isArray(bill.items) ? bill.items : [];
-    for (const it of items) {
-      const price = Number(it.totalAmount || it.amount || (it.qty * it.rate) || 0);
-      medicines.push({
-        name: it.itemDesc || it.itemName || it.description || "Medicine",
-        batchNo: it.batchNo || "—",
-        quantity: Number(it.quantityApproved || it.qty || 1),
-        price,
+    const sign = bill.type === "pharmacy-sale-return" ? -1 : 1;
+    for (const line of saleLines(bill)) {
+      const key = `${line.code}|${line.batch}`;
+      const row = byBatch.get(key) || {
+        name: line.name || "Medicine",
+        batchNo: line.batch || "—",
+        quantity: 0,
+        price: 0,
         nonAvailabilityCertified: true,
-      });
-      medicineTotal += price;
+      };
+      row.quantity += sign * line.quantity;
+      row.price += sign * line.net;
+      byBatch.set(key, row);
     }
   }
+  const medicines = [...byBatch.values()]
+    .filter((row) => row.quantity > 0)
+    .map((row) => ({ ...row, price: cents(row.price) }));
+  const medicineTotal = medicines.reduce((sum, row) => sum + row.price, 0);
 
-  // Fetch lab diagnostic receipts during this IP stay
-  const labBills = await DiagnosticsReceipt.find({
-    hospitalId,
-    $or: [{ admissionId: admission._id }, { UMRNo: admission.UMRNo }],
-    createdAt: {
-      $gte: dayjs(admissionDate).startOf("day").toDate(),
-      $lte: dayjs(dischargeDate).endOf("day").toDate(),
-    },
+  const labBills = await Labs.find({
+    ...duringStay,
+    type: { $nin: ["lab-purchase", "lab-purchase-return", "lab-Indent", "lab-indent"] },
   }).lean();
 
   const labTests = [];
   let labTotal = 0;
 
   for (const bill of labBills) {
-    const tests = Array.isArray(bill.tests) ? bill.tests : [];
-    for (const t of tests) {
-      const price = Number(t.price || t.rate || 0);
+    const sign = bill.type === "lab-sale-return" ? -1 : 1;
+    const share = chargedShare("lab", bill, labBills);
+    for (const t of bill.items || []) {
+      const price = cents(sign * share * (Number(t.price || t.rate) || 0));
       labTests.push({
-        testName: t.testName || t.name || "Diagnostic Test",
+        testName: `${t.testName || t.name || "Diagnostic Test"}${sign < 0 ? " (returned)" : ""}`,
         price,
         date: dayjs(bill.createdAt).format("YYYY-MM-DD"),
       });

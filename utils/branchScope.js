@@ -1,24 +1,19 @@
 const mongoose = require("mongoose");
 const { getTenantScope } = require("./tenantContext");
 const { TtlCache } = require("./ttlCache");
+const { noteVisit } = require("./branchPatients");
 
 /**
- * Multi-branch support for hospital tenants.
+ * Branches of one hospital. Each branch works like a hospital of its own.
  *
- * Model:
- *   - Each hospital has one or more Branch documents; exactly one isDefault
- *     ("Main"), created lazily by ensureDefaultBranch().
- *   - Operational records carry an OPTIONAL branchId (branchFieldPlugin).
- *     Records without one belong to the default branch, so data written
- *     before branches existed keeps behaving exactly as it did.
- *   - Patients are hospital-wide and never branch-scoped.
- *
- * Request flow (middleware/branchContext.js):
- *   - The client sends the selected branch as `x-branch-id` (optional).
- *   - When a branch is selected, new records are stamped with it and list
- *     endpoints filter with branchFilter(req). Without a header, nothing is
- *     filtered (today's behaviour), unless the staff member is restricted to
- *     specific branches.
+ *   - Exactly one branch isDefault ("Main"), created by ensureDefaultBranch().
+ *     Records without a branchId were made before branches and belong to Main.
+ *   - While a branch is chosen, branchFieldPlugin keeps every read, change and
+ *     delete inside it, so a route that forgets the branch cannot leak or mix.
+ *   - Only the patient's file is shared. The routes that may read it across
+ *     branches are listed in config/branchAccess.js; code that must look
+ *     everywhere (number series, "already admitted") says acrossBranches().
+ *   - Prices of services, tests and doctors differ per branch: branchPrices.js.
  */
 
 const BRANCH_HEADER = "x-branch-id";
@@ -62,8 +57,46 @@ function stripBranchFromUpdate() {
   }
 }
 
+const READ_HOOKS = ["countDocuments", "distinct", "find", "findOne"];
+const WRITE_HOOKS = ["deleteMany", "deleteOne", "findOneAndDelete", ...UPDATE_HOOKS];
+
+/** The branch rule that applies to this model now, or null. */
+function branchRuleFor(model) {
+  const scope = requestScopeFor(model);
+  return scope && scope.branchRule && !scope.anyBranch ? scope : null;
+}
+
+function keepQueryInBranch() {
+  const scope = branchRuleFor(this.model);
+  if (!scope || this.$branchKept) return;
+  this.$branchKept = true;
+  const filter = this.getFilter();
+  const { branchId, ...asked } = filter;
+  this.$branchAsked = asked;
+  if (branchId === undefined) this.where({ branchId: scope.branchRule });
+  else this.and([{ branchId: scope.branchRule }]);
+}
+
+/** Remembers a record that was not found, so the answer can say which branch has it. */
+function noteMissing(doc) {
+  const scope = !doc && this.$branchAsked && branchRuleFor(this.model);
+  if (scope) scope.missing = { model: this.model, filter: this.$branchAsked };
+}
+
+/** Does this branchId fall under the rule? The rule is an id or { $in: [...] }. */
+function ruleAllows(rule, branchId) {
+  const ids = rule.$in || [rule];
+  return ids.some((id) => String(id || "") === String(branchId || ""));
+}
+
 /**
  * Adds an optional `branchId` to a schema.
+ *
+ * `readAll: true` is for papers in the patient's file (summaries, consents,
+ * certificates): every branch can read them, only the branch that made one can
+ * change it.
+ * `branchOptional: true` is for the activity log: a change to the hospital or
+ * its staff is noted without a branch.
  *
  * Inside a tenant request the branch comes only from the validated
  * `x-branch-id` header (middleware/branchContext.js): new documents get the
@@ -72,7 +105,7 @@ function stripBranchFromUpdate() {
  * branch nor move an existing one. Outside requests (scripts, migrations)
  * branchId is left exactly as provided.
  */
-function branchFieldPlugin(schema) {
+function branchFieldPlugin(schema, { readAll = false, branchOptional = false } = {}) {
   if (!schema.path("branchId")) {
     schema.add({
       branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch" },
@@ -83,18 +116,28 @@ function branchFieldPlugin(schema) {
     const scope = requestScopeFor(this.constructor);
     if (!scope) return;
     if (this.isNew) {
-      this.set("branchId", scope.branchId || undefined);
-    } else if (this.isModified("branchId")) {
+      if (scope.mustChoose && !scope.anyBranch && !branchOptional) throw branchError(scope, "choose");
+      this.set("branchId", (!scope.mustChoose && scope.branchId) || undefined);
+      this.$locals.newInBranch = scope;
+      return;
+    }
+    const rule = branchRuleFor(this.constructor);
+    if (rule && this.isSelected("branchId") && !ruleAllows(rule.branchRule, savedBranch(this))) {
+      throw branchError(scope, "other", savedBranch(this));
+    }
+    if (this.isModified("branchId")) {
       // Body-driven doc.set(req.body) must not move a record between branches:
       // restore the value loaded from the DB (Mongoose keeps it in savedState).
-      const saved = this.$__ && this.$__.savedState;
-      const original =
-        saved && Object.prototype.hasOwnProperty.call(saved, "branchId")
-          ? saved.branchId
-          : undefined;
-      this.set("branchId", original);
+      this.set("branchId", savedBranch(this));
       this.unmarkModified("branchId");
     }
+  });
+
+  schema.post("save", async function listPatientHere() {
+    const scope = this.$locals.newInBranch;
+    if (!scope) return;
+    delete this.$locals.newInBranch;
+    await noteVisit(this.db, this, scope).catch((e) => console.error("Patient's branch was not noted:", e.message));
   });
 
   schema.pre("insertMany", function stampBranchOnInsertMany(next, docs) {
@@ -114,6 +157,56 @@ function branchFieldPlugin(schema) {
   for (const hook of UPDATE_HOOKS) {
     schema.pre(hook, stripBranchFromUpdate);
   }
+  for (const hook of readAll ? WRITE_HOOKS : [...READ_HOOKS, ...WRITE_HOOKS]) {
+    schema.pre(hook, keepQueryInBranch);
+  }
+  for (const hook of ["findOne", "findOneAndUpdate", "findOneAndDelete"]) schema.post(hook, noteMissing);
+  if (!readAll) {
+    schema.pre("aggregate", function keepAggregateInBranch() {
+      const scope = branchRuleFor(this._model);
+      if (scope) this.pipeline().unshift({ $match: { branchId: scope.branchRule } });
+    });
+  }
+}
+
+/** The branch a loaded record had in the database, whatever was set on it since. */
+function savedBranch(doc) {
+  const saved = doc.$__ && doc.$__.savedState;
+  if (doc.isModified("branchId")) {
+    return saved && Object.prototype.hasOwnProperty.call(saved, "branchId") ? saved.branchId : undefined;
+  }
+  return doc.get("branchId");
+}
+
+const CHOOSE_BRANCH = {
+  code: "CHOOSE_BRANCH",
+  message: "Choose the branch you are working in first. All branches is only for viewing.",
+};
+
+/** The name of the branch a record belongs to when that is not the chosen one, or "". */
+function otherBranchName(branchId) {
+  const scope = getTenantScope();
+  if (!scope?.branchRule || ruleAllows(scope.branchRule, branchId)) return "";
+  return branchNamed(scope.branches, branchId)?.name || "another branch";
+}
+
+const branchNamed = (branches = [], branchId) =>
+  branches.find((b) => (branchId ? String(b._id) === String(branchId) : b.isDefault));
+
+/** Stops a save; branchContext answers the request with scope.refusal. */
+function branchError(scope, kind, branchId) {
+  const refusal = kind === "choose" ? CHOOSE_BRANCH : otherBranchRefusal(scope.branches, branchId);
+  scope.refusal = refusal;
+  return Object.assign(new Error(refusal.message), { status: 409, code: refusal.code });
+}
+
+/** "This was made in Main…", for a record of another branch. */
+function otherBranchRefusal(branches = [], branchId) {
+  const name = branchNamed(branches, branchId)?.name || "another branch";
+  return {
+    code: "OTHER_BRANCH",
+    message: `This was made in ${name}. Choose ${name} at the top of the menu to change it.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -128,12 +221,8 @@ function branchFieldPlugin(schema) {
  */
 function branchFilter(req) {
   const branch = req && req.branch;
-  if (!branch || !branch._id) return {};
-  const id = new ObjectId(String(branch._id));
-  if (branch.isDefault) {
-    return { branchId: { $in: [id, null] } };
-  }
-  return { branchId: id };
+  if (!branch || !branch._id) return req?.branchRule ? { branchId: req.branchRule } : {};
+  return { branchId: branchRule([branch]) };
 }
 
 /** Merges branchFilter(req) into an existing filter object (mutates + returns). */
@@ -146,6 +235,35 @@ function applyBranchFilter(req, filter = {}) {
     filter.$and = [...(filter.$and || []), { branchId: extra.branchId }];
   }
   return filter;
+}
+
+/**
+ * Which branch's stock a change belongs to. Lists on "All branches" show
+ * everything, but a new bill is saved in one branch, so its stock must come
+ * from that same branch: the chosen one, else Main. `record` (an old bill)
+ * decides instead when given.
+ * Returns { filter, where }; `where` explains a shortage on "All branches".
+ */
+async function stockScope(req, record) {
+  const filter = { hospitalId: req.hospitalId };
+  if (!record && hasBranch(req)) return { filter: applyBranchFilter(req, filter), where: "" };
+  const branches = await getHospitalBranches(req.tenantDb, req.hospitalId);
+  if (branches.length < 2) return { filter, where: "" };
+  const main = branches.find((b) => b.isDefault);
+  const own = record?.branchId && branches.find((b) => String(b._id) === String(record.branchId));
+  const branch = own || main;
+  if (!branch) return { filter, where: "" };
+  return {
+    filter: applyBranchFilter({ branch }, filter),
+    where: record ? "" : ` in ${branch.name}. For another branch's stock, choose that branch at the top of the menu`,
+  };
+}
+
+/** A return raised on "All branches" belongs to the branch of the bill it returns. */
+function followBranch(req, original) {
+  if (hasBranch(req) || !original?.branchId) return;
+  const scope = getTenantScope();
+  if (scope) scope.branchId = original.branchId;
 }
 
 /** True when the request has a selected branch. */
@@ -312,13 +430,27 @@ async function normalizeBranchIdsInput(conn, hospitalId, input) {
   return { ok: true, value: ids.map((id) => new ObjectId(id)) };
 }
 
+/**
+ * The branchId rule for a request: one branch, or the branches of an owner who
+ * is viewing all of theirs. null = no rule.
+ */
+function branchRule(branches) {
+  const ids = branches.map((b) => new ObjectId(String(b._id)));
+  if (branches.some((b) => b.isDefault)) return { $in: [...ids, null] };
+  return ids.length === 1 ? ids[0] : { $in: ids };
+}
+
 module.exports = {
   BRANCH_HEADER,
-  DEFAULT_BRANCH_NAME,
-  DEFAULT_BRANCH_CODE,
+  CHOOSE_BRANCH,
+  branchRule,
+  otherBranchName,
+  otherBranchRefusal,
   branchFieldPlugin,
   branchFilter,
   applyBranchFilter,
+  stockScope,
+  followBranch,
   hasBranch,
   getBranchModel,
   getHospitalBranches,

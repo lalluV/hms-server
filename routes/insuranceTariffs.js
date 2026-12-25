@@ -1,8 +1,23 @@
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { editable, withCompany } = require("../utils/insuranceInput");
 
 applyTenantEntitlements(router, { moduleKey: "insurance" });
+
+/** Values no tariff can have. */
+function tariffProblem(t = {}) {
+  for (const [key, value] of Object.entries(t)) {
+    if (!/coverage|deductible/i.test(key) || value === "" || value === null) continue;
+    if (!Number.isFinite(Number(value))) return "Coverage and deductible must be numbers";
+    if (Number(value) < 0) return "Coverage and deductible cannot be negative";
+    if (/percentage$/i.test(key) && Number(value) > 100) return "Coverage cannot exceed 100%";
+  }
+  if (t.validityFrom && t.validityTo && String(t.validityTo) < String(t.validityFrom)) {
+    return "The end date is before the start date";
+  }
+  return null;
+}
 
 // Get all insurance tariffs
 router.get("/", async (req, res) => {
@@ -34,8 +49,11 @@ router.get("/:id", async (req, res) => {
 router.post("/", async (req, res) => {
   try {
     const InsuranceTariff = req.tenantDb.model("InsuranceTariff");
+    const values = editable(req.body);
+    const problem = tariffProblem(values) || (await withCompany(req, values, true));
+    if (problem) return res.status(400).json({ message: problem });
     const tariff = new InsuranceTariff({
-      ...req.body,
+      ...values,
       hospitalId: req.hospitalId,
     });
     const newTariff = await tariff.save();
@@ -49,9 +67,12 @@ router.post("/", async (req, res) => {
 router.put("/:id", async (req, res) => {
   try {
     const InsuranceTariff = req.tenantDb.model("InsuranceTariff");
+    const values = editable(req.body);
+    const problem = tariffProblem(values) || (await withCompany(req, values, false));
+    if (problem) return res.status(400).json({ message: problem });
     const tariff = await InsuranceTariff.findOneAndUpdate(
       { _id: req.params.id, hospitalId: req.hospitalId },
-      req.body,
+      values,
       { new: true }
     );
     if (!tariff) return res.status(404).json({ message: "Tariff not found" });

@@ -1,4 +1,6 @@
+const { byIdOr } = require("../utils/reference");
 const express = require("express");
+const mongoose = require("mongoose");
 const router = express.Router();
 const bcrypt = require("bcryptjs");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
@@ -10,11 +12,24 @@ const {
 } = require("../middleware/rolePermissions");
 const {
   hasPermission,
+  canResetPasswordOf,
   normalizeRole,
-  canManageTargetRole,
 } = require("../config/rolePermissions");
 const { writeAuditLog } = require("../utils/auditLog");
+const { raisedBy } = require("../utils/staffName");
+const { acquireKeyLock } = require("../utils/keyLock");
 const {
+  checkStaffDetails,
+  isLoginTaken,
+  nextEmployeeId,
+  passwordMistake,
+} = require("../utils/staffDetails");
+const { handle: safely, refuse } = require("../utils/routeHelpers");
+const { staffWork, updateStaffCopies } = require("../utils/staffRecords");
+const { doctorActivity } = require("../services/doctorActivity");
+const { isDay } = require("../utils/localDate");
+const {
+  applyBranchFilter,
   normalizeBranchIdsInput,
   invalidateStaffBranches,
 } = require("../utils/branchScope");
@@ -29,6 +44,23 @@ router.use((req, res, next) => {
       invalidateStaffBranches();
     });
   }
+  next();
+});
+
+// Everyone may look up colleagues, but birth dates, home places and login IDs are
+// only for those who manage staff, and for the person themself.
+const PRIVATE_FIELDS = ["userId", "dateOfBirth", "location", "passwordChangedAt", "passwordKeepIat", "modifiedBy"];
+router.use((req, res, next) => {
+  if (req.method !== "GET" || hasPermission(req.user?.type, "staff.update") || req.user?.type === "HR Manager") return next();
+  // Whoever may set a new password also has to tell the person their login ID.
+  const hidden = PRIVATE_FIELDS.filter((key) => key !== "userId" || !hasPermission(req.user?.type, "staff.password.reset"));
+  const send = res.json.bind(res);
+  const hide = (person) => {
+    const row = person?.toObject ? person.toObject() : person;
+    if (!row || typeof row !== "object" || String(row._id) === String(req.user?.id)) return row;
+    return Object.fromEntries(Object.entries(row).filter(([key]) => !hidden.includes(key)));
+  };
+  res.json = (body) => send(Array.isArray(body) ? body.map(hide) : hide(body));
   next();
 });
 
@@ -56,6 +88,7 @@ router.use(async (req, res, next) => {
   }
 });
 
+const DOCTOR_ROLES = ["Doctor", "MO"];
 const ROLE_MODULE_REQUIREMENTS = {
   Doctor: "clinical",
   Nurse: "ipdNursePanel",
@@ -90,8 +123,6 @@ const SELF_PROFILE_FIELDS = [
   "qualification",
   "specialization",
   "department",
-  "opCharges",
-  "ipCharges",
   "licenseNumber",
   "labCertification",
   "imgUrl",
@@ -114,9 +145,6 @@ function staffUpdatePayload(req) {
   return updateData;
 }
 
-// NOTE: canViewLoginCredentials removed — plaintext passwords are no longer stored.
-// Admins should use the reset-password endpoint to issue new passwords.
-
 function requireRoleEnabledByPlan(roleFromRequest = (req) => req.body?.type) {
   return (req, res, next) => {
     const role = normalizeRole(roleFromRequest(req));
@@ -132,11 +160,51 @@ function requireRoleEnabledByPlan(roleFromRequest = (req) => req.body?.type) {
   };
 }
 
+const handle = (what, fn) => safely(what, async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    throw refuse(409, error.keyPattern?.userId ? "Someone else already uses this login ID" : "This employee ID is already used");
+  }
+});
+
+/** Two people adding or changing staff at once must not take the same login or number. */
+async function withStaffLock(req, work) {
+  const release = await acquireKeyLock(`staff:${req.hospitalId}`);
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
+/** The hospital must always keep a working SuperAdmin, and nobody can lock themself out. */
+async function checkKeepsAccess(req, target, { type, active, removed }) {
+  const losesRole = type !== undefined && normalizeRole(type) !== normalizeRole(target.type);
+  const stops = removed || (active === false && target.active !== false);
+  if (!losesRole && !stops) return;
+  if (String(target._id) === String(req.user?.id)) {
+    throw refuse(400, removed ? "You cannot delete your own account" : losesRole ? "You cannot change your own role" : "You cannot make your own account inactive");
+  }
+  if (normalizeRole(target.type) !== "SuperAdmin") return;
+  const others = await req.tenantDb.model("Staff").countDocuments({
+    hospitalId: req.hospitalId, type: "SuperAdmin", active: { $ne: false }, _id: { $ne: target._id },
+  });
+  if (!others) throw refuse(400, "This is the only active SuperAdmin. Add another one first.");
+}
+
+/** Those who work in the chosen branch. People without a branch of their own work in all of them. */
+function worksHere(req) {
+  if (!req.branch || req.query.everyBranch === "1") return {};
+  return { $or: [{ branchIds: req.branch._id }, { branchIds: { $exists: false } }, { branchIds: { $size: 0 } }] };
+}
+
 // Get all staff members
 router.get("/", requirePermission("staff.read"), async (req, res) => {
   try {
     const Staff = req.tenantDb.model("Staff");
-    const staff = await Staff.find({ hospitalId: req.hospitalId }).select(
+    const staff = await Staff.find({ hospitalId: req.hospitalId, ...worksHere(req) }).select(
       "-password",
     );
     res.json(staff);
@@ -169,10 +237,7 @@ router.get(
   async (req, res) => {
     try {
       const Staff = req.tenantDb.model("Staff");
-      const staff = await Staff.findOne({
-        id: req.params.employeeId,
-        hospitalId: req.hospitalId,
-      }).select("-password -loginPassword");
+      const staff = await Staff.findOne(byIdOr("id", req.params.employeeId, req.hospitalId)).select("-password -loginPassword");
       if (!staff) {
         return res.status(404).json({ message: "Staff member not found" });
       }
@@ -186,75 +251,128 @@ router.get(
   },
 );
 
+// What a doctor did between two days, with the income billed under their name
+router.get("/:id/activity", handle("The doctor's activity could not be loaded.", async (req, res) => {
+  if (!["SuperAdmin", "Admin", "Accountant"].includes(normalizeRole(req.user?.type))) {
+    throw refuse(403, "You do not have permission to see this.");
+  }
+  const { startDate, endDate } = req.query;
+  if (!isDay(startDate) || !isDay(endDate) || endDate < startDate) throw refuse(400, "Choose a valid date range");
+  if ((Date.parse(endDate) - Date.parse(startDate)) / 86_400_000 > 400) throw refuse(400, "Choose a period of up to one year");
+  const doctor = await req.tenantDb.model("Staff").findOne(byIdOr("id", req.params.id, req.hospitalId)).select("id name type").lean();
+  if (!doctor || !DOCTOR_ROLES.includes(normalizeRole(doctor.type))) throw refuse(404, "Doctor not found");
+  // Aggregations do not convert text to ids, so the scope holds a real one.
+  const scope = applyBranchFilter(req, { hospitalId: new mongoose.Types.ObjectId(String(req.hospitalId)) });
+  res.json(await doctorActivity(req.tenantDb, scope, doctor, startDate, endDate));
+}));
+
 // Create new staff member
 router.post(
   "/",
   requirePermission("staff.create"),
   requireAssignableRole(),
   requireRoleEnabledByPlan(),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const { password, ...staffData } = req.body;
-
-      if (staffData.userId) {
-        const existingStaff = await Staff.findOne({
-          userId: staffData.userId,
-          hospitalId: req.hospitalId,
-        });
-        if (existingStaff) {
-          return res.status(400).json({ message: "User ID already exists" });
-        }
-      }
-
-      if (password) {
-        const salt = await bcrypt.genSalt(10);
-        staffData.password = await bcrypt.hash(password, salt);
-      }
-
-      const staff = new Staff({ ...staffData, hospitalId: req.hospitalId });
-      const newStaff = await staff.save();
-      await writeAuditLog(req, "staff.create", newStaff, {
-        role: newStaff.type,
-      });
-      res.status(201).json(stripPassword(newStaff));
-    } catch (error) {
-      res.status(400).json({ message: error.message });
+  handle("The employee could not be added.", async (req, res) => {
+    const Staff = req.tenantDb.model("Staff");
+    const { person, errors, message } = checkStaffDetails(req.body);
+    const badPassword = passwordMistake(req.body?.password);
+    if (badPassword) errors.password = badPassword;
+    if (Object.keys(errors).length) {
+      throw refuse(400, [message, badPassword].filter(Boolean).join(". "), { errors });
     }
-  },
+    const id = String(req.body.id ?? "").trim();
+    if (id && !/^[\w.-]{1,40}$/.test(id)) throw refuse(400, "The employee ID can only have letters, numbers and dashes");
+
+    const password = await bcrypt.hash(req.body.password, 10);
+    const newStaff = await withStaffLock(req, async () => {
+      if (await isLoginTaken(Staff, req.hospitalId, person.userId)) {
+        const taken = "Someone else already uses this login ID";
+        throw refuse(409, taken, { errors: { userId: taken } });
+      }
+      return Staff.create({
+        ...person,
+        id: id || (await nextEmployeeId(Staff, req.hospitalId)),
+        password,
+        hospitalId: req.hospitalId,
+        modifiedBy: await raisedBy(req),
+      });
+    });
+    await writeAuditLog(req, "staff.create", newStaff, { role: newStaff.type });
+    res.status(201).json(stripPassword(newStaff));
+  }),
 );
 
 // Admin reset staff password by employee ID
 router.put(
   "/:id/reset-password",
   requirePermission("staff.password.reset"),
-  requireCanManageTargetStaff({ lookup: "employeeId" }),
+  requireCanManageTargetStaff({ lookup: "employeeId", allowed: canResetPasswordOf }),
   async (req, res) => {
     try {
       const { newPassword, password } = req.body;
       const nextPassword = newPassword || password;
-      if (!nextPassword || String(nextPassword).length < 6) {
-        return res.status(400).json({
-          message: "New password is required and must be at least 6 characters",
-        });
-      }
+      const mistake = passwordMistake(nextPassword);
+      if (mistake) return res.status(400).json({ message: mistake });
 
       const Staff = req.tenantDb.model("Staff");
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(nextPassword, salt);
       const staff = await Staff.findOneAndUpdate(
-        { id: req.params.id, hospitalId: req.hospitalId },
-        { $set: { password: hashedPassword }, $unset: { loginPassword: 1 } },
+        byIdOr("id", req.params.id, req.hospitalId),
+        {
+          $set: { password: hashedPassword, passwordChangedAt: new Date() },
+          $unset: { loginPassword: 1, passwordKeepIat: 1 },
+        },
         { new: true },
       ).select("-password -loginPassword");
 
       await writeAuditLog(req, "staff.password.reset", staff);
-      res.json({ message: "Password reset successfully", staff });
+      res.json({ message: "Password reset successfully" });
     } catch (error) {
       res.status(400).json({ message: error.message });
     }
   },
 );
+
+const saveStaff = handle("The changes could not be saved.", async (req, res) => {
+  const Staff = req.tenantDb.model("Staff");
+  const target = req.targetStaff;
+  const { person, errors, message } = checkStaffDetails(staffUpdatePayload(req), target);
+  if (message) throw refuse(400, message, { errors });
+
+  const previousType = target.type;
+  if (
+    person.type &&
+    normalizeRole(person.type) !== normalizeRole(previousType) &&
+    !hasPermission(req.actor?.type, "staff.role.change")
+  ) {
+    throw refuse(403, "You do not have permission to change staff roles.", { code: "ROLE_CHANGE_DENIED" });
+  }
+
+  const staff = await withStaffLock(req, async () => {
+    await checkKeepsAccess(req, target, person);
+    if (person.userId && person.userId !== target.userId && (await isLoginTaken(Staff, req.hospitalId, person.userId, target._id))) {
+      const taken = "Someone else already uses this login ID";
+      throw refuse(409, taken, { errors: { userId: taken } });
+    }
+    return Staff.findOneAndUpdate(
+      { _id: target._id, hospitalId: req.hospitalId },
+      { $set: person, $push: { modifiedBy: { $each: await raisedBy(req), $slice: -20 } } },
+      { new: true },
+    ).select("-password");
+  });
+  if (!staff) throw refuse(404, "Staff member not found");
+  await updateStaffCopies(req.tenantDb, req.hospitalId, target, staff);
+
+  const changedRole = previousType !== staff.type;
+  await writeAuditLog(
+    req,
+    changedRole ? "staff.role.change" : "staff.update",
+    staff,
+    changedRole ? { from: previousType, to: staff.type } : {},
+  );
+  res.json(staff);
+});
 
 // Update staff member by userId (must come before /:id route)
 router.put(
@@ -262,74 +380,32 @@ router.put(
   requireStaffWriteOrSelf(),
   requireCanManageTargetStaff({ lookup: "userId" }),
   requireRoleEnabledByPlan(),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const updateData = staffUpdatePayload(req);
-
-      const previousType = req.targetStaff?.type;
-      if (
-        updateData.type &&
-        normalizeRole(updateData.type) !== normalizeRole(previousType) &&
-        !hasPermission(req.actor?.type, "staff.role.change")
-      ) {
-        return res.status(403).json({
-          code: "ROLE_CHANGE_DENIED",
-          message: "You do not have permission to change staff roles.",
-        });
-      }
-
-      const staff = await Staff.findOneAndUpdate(
-        { userId: req.params.userId, hospitalId: req.hospitalId },
-        updateData,
-        { new: true },
-      ).select("-password");
-      if (!staff) {
-        return res.status(404).json({ message: "Staff member not found" });
-      }
-
-      await writeAuditLog(
-        req,
-        previousType !== staff.type ? "staff.role.change" : "staff.update",
-        staff,
-        previousType !== staff.type
-          ? { from: previousType, to: staff.type }
-          : {},
-      );
-      res.json(staff);
-    } catch (error) {
-      res.status(400).json({ message: error.message });
-    }
-  },
+  saveStaff,
 );
 
-// Update staff status
+// Make a staff member active or inactive
 router.put(
   "/:id/status",
   requirePermission("staff.update"),
   requireCanManageTargetStaff({ lookup: "employeeId" }),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const { status, active } = req.body;
-      const update = {};
-      if (typeof status !== "undefined") update.status = status;
-      if (typeof active !== "undefined") update.active = active;
-
-      const staff = await Staff.findOneAndUpdate(
-        { id: req.params.id, hospitalId: req.hospitalId },
-        { $set: update },
+  handle("The status could not be changed.", async (req, res) => {
+    const { status, active } = req.body || {};
+    const next = typeof active === "boolean" ? active : { Active: true, Inactive: false }[status];
+    if (next === undefined) throw refuse(400, "Choose active or inactive");
+    const target = req.targetStaff;
+    const staff = await withStaffLock(req, async () => {
+      await checkKeepsAccess(req, target, { active: next });
+      return req.tenantDb.model("Staff").findOneAndUpdate(
+        { _id: target._id, hospitalId: req.hospitalId },
+        { $set: { active: next }, $push: { modifiedBy: { $each: await raisedBy(req), $slice: -20 } } },
         { new: true },
       ).select("-password");
-      if (!staff) {
-        return res.status(404).json({ message: "Staff member not found" });
-      }
-      await writeAuditLog(req, "staff.status.update", staff, update);
-      res.json(staff);
-    } catch (error) {
-      res.status(400).json({ message: error.message });
-    }
-  },
+    });
+    if (!staff) throw refuse(404, "Staff member not found");
+    await updateStaffCopies(req.tenantDb, req.hospitalId, target, staff);
+    await writeAuditLog(req, "staff.status.update", staff, { active: next });
+    res.json(staff);
+  }),
 );
 
 // Update staff member
@@ -338,68 +414,29 @@ router.put(
   requireStaffWriteOrSelf(),
   requireCanManageTargetStaff({ lookup: "employeeId" }),
   requireRoleEnabledByPlan(),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const updateData = staffUpdatePayload(req);
-
-      const previousType = req.targetStaff?.type;
-      if (
-        updateData.type &&
-        normalizeRole(updateData.type) !== normalizeRole(previousType) &&
-        !hasPermission(req.actor?.type, "staff.role.change")
-      ) {
-        return res.status(403).json({
-          code: "ROLE_CHANGE_DENIED",
-          message: "You do not have permission to change staff roles.",
-        });
-      }
-
-      const staff = await Staff.findOneAndUpdate(
-        { id: req.params.id, hospitalId: req.hospitalId },
-        updateData,
-        { new: true },
-      ).select("-password");
-      if (!staff) {
-        return res.status(404).json({ message: "Staff member not found" });
-      }
-
-      await writeAuditLog(
-        req,
-        previousType !== staff.type ? "staff.role.change" : "staff.update",
-        staff,
-        previousType !== staff.type
-          ? { from: previousType, to: staff.type }
-          : {},
-      );
-      res.json(staff);
-    } catch (error) {
-      res.status(400).json({ message: error.message });
-    }
-  },
+  saveStaff,
 );
 
-// Delete staff member
+// Delete a staff member added by mistake
 router.delete(
   "/:id",
   requirePermission("staff.delete"),
   requireCanManageTargetStaff({ lookup: "employeeId" }),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const staff = await Staff.findOneAndDelete({
-        id: req.params.id,
-        hospitalId: req.hospitalId,
-      }).select("-password");
-      if (!staff) {
-        return res.status(404).json({ message: "Staff member not found" });
+  handle("The employee could not be deleted.", async (req, res) => {
+    const target = req.targetStaff;
+    await withStaffLock(req, async () => {
+      await checkKeepsAccess(req, target, { removed: true });
+      const work = await staffWork(req.tenantDb, req.hospitalId, target);
+      if (work.length) {
+        throw refuse(409, `${target.name} has ${work.join(", ")} on record, so they cannot be deleted. Make them inactive instead.`, { code: "STAFF_HAS_RECORDS" });
       }
-      await writeAuditLog(req, "staff.delete", staff);
-      res.json({ message: "Staff member deleted" });
-    } catch (error) {
-      res.status(500).json({ message: error.message });
-    }
-  },
+      const removed = await req.tenantDb.model("Staff").findOneAndDelete({ _id: target._id, hospitalId: req.hospitalId });
+      if (!removed) throw refuse(404, "Staff member not found");
+      await updateStaffCopies(req.tenantDb, req.hospitalId, target, { ...target.toObject(), active: false });
+    });
+    await writeAuditLog(req, "staff.delete", target);
+    res.json({ message: "Staff member deleted" });
+  }),
 );
 
 // Get staff by department
@@ -412,6 +449,7 @@ router.get(
       const staff = await Staff.find({
         department: req.params.department,
         hospitalId: req.hospitalId,
+        ...worksHere(req),
       }).select("-password");
       res.json(staff);
     } catch (error) {
@@ -427,29 +465,12 @@ router.get("/type/:type", requirePermission("staff.read"), async (req, res) => {
     const staff = await Staff.find({
       type: req.params.type,
       hospitalId: req.hospitalId,
+      ...worksHere(req),
     }).select("-password");
     res.json(staff);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 });
-
-// Get staff by status
-router.get(
-  "/status/:status",
-  requirePermission("staff.read"),
-  async (req, res) => {
-    try {
-      const Staff = req.tenantDb.model("Staff");
-      const staff = await Staff.find({
-        status: req.params.status,
-        hospitalId: req.hospitalId,
-      }).select("-password");
-      res.json(staff);
-    } catch (error) {
-      res.status(500).json({ message: error.message });
-    }
-  },
-);
 
 module.exports = router;

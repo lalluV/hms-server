@@ -201,6 +201,11 @@ router.post("/", async (req, res) => {
   }
 });
 
+function withoutTenancy(body = {}) {
+  const { tenancyMode, databaseName, databaseStatus, databaseProvisionedAt, _id, ...rest } = body;
+  return rest;
+}
+
 // @route   PUT api/hospitals/:id
 // @desc    Update hospital
 // @access  SuperAdmin
@@ -208,7 +213,8 @@ router.put("/:id", async (req, res) => {
   try {
     const hospital = await Hospital.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      // Tenancy fields change only by migrating the data with them.
+      { $set: withoutTenancy(req.body) },
       { new: true }
     );
     res.json(hospital);
