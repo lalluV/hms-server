@@ -103,7 +103,12 @@ const labTable = (receipts, patient) => {
   const src = fs.readFileSync(path.resolve(__dirname, "../../../hms/src/Pages/DoctorApp/DischargeSummaryScreen.jsx"), "utf8");
   const from = src.indexOf("const buildComparativeLabFlowsheetHtml"), to = src.indexOf("// Text reports (radiology + narrative studies)");
   assert.ok(from > 0 && to > from);
-  return new Function("receiptDateForSummary", "receiptForDischargeSummary", "isRadiologyInvestigation", "escapeHtml", src.slice(from, to) + ";return buildComparativeLabFlowsheetHtml;")((r) => new Date(r.createdAt), () => true, () => false, String)(receipts, patient);
+  // The low / high check the screen uses, also the real one.
+  const lab = fs.readFileSync(path.resolve(__dirname, "../../../hms/src/services/mongoDiagnosticsReceiptsService.js"), "utf8");
+  const a = lab.indexOf("const squash ="), b = lab.indexOf("export const getResultLabel"), ages = lab.indexOf("export function parsePatientAgeYears");
+  assert.ok(a > 0 && b > a && ages > b);
+  const check = new Function((lab.slice(a, b) + lab.slice(ages)).replace(/^export /gm, "") + ";return validateTestResult;")();
+  return new Function("validateTestResult", "receiptDateForSummary", "receiptForDischargeSummary", "isRadiologyInvestigation", "escapeHtml", src.slice(from, to) + ";return buildComparativeLabFlowsheetHtml;")(check, (r) => new Date(r.createdAt), () => true, () => false, String)(receipts, patient);
 };
 const rec = (createdAt, result, range = "3.5-5.1") => ({ patientId: "U1", createdAt, items: [{ name: "Electrolytes", parameters: [{ name: "Potassium", result, normal_range: range }] }] });
 test("F2-019 the latest same-day result must be printed", () => {
