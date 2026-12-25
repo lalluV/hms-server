@@ -209,6 +209,7 @@ app.use("/api/staff", require("./routes/staff"));
 app.use("/api/branches", require("./routes/branches"));
 app.use("/api/diagnostics", require("./routes/diagnostics"));
 app.use("/api/expenses", require("./routes/expenses"));
+app.use("/api/accounts", require("./routes/accounts"));
 app.use("/api/adjustments", require("./routes/adjustments"));
 app.use("/api/leaves", require("./routes/leaves"));
 app.use("/api/holidays", require("./routes/holidays"));

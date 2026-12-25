@@ -13,6 +13,8 @@ class FileMerger {
       ".tiff",
       ".tif",
       ".webp",
+      ".heic",
+      ".heif",
     ];
     this.supportedPdfFormats = [".pdf"];
   }
@@ -38,15 +40,15 @@ class FileMerger {
    */
   async imageToPdfPage(imageBuffer, imageFormat = "jpeg") {
     try {
-      // Process image with sharp
+      // About 200 dpi on A4, so printed text stays readable.
       const processedImage = await sharp(imageBuffer)
-        .resize(800, 600, { fit: "inside", withoutEnlargement: true })
+        .rotate()
+        .resize(2339, 2339, { fit: "inside", withoutEnlargement: true })
         .toFormat(imageFormat)
         .toBuffer();
 
       // Create a new PDF document for the image
       const pdfDoc = await PDFDocument.create();
-      const page = pdfDoc.addPage([800, 600]);
 
       // Embed the image
       let image;
@@ -56,26 +58,17 @@ class FileMerger {
         image = await pdfDoc.embedPng(processedImage);
       }
 
-      // Calculate dimensions to fit the page
+      // An A4 page turned to match the picture.
       const { width, height } = image.scale(1);
-      const pageWidth = page.getWidth();
-      const pageHeight = page.getHeight();
-
-      // Scale image to fit page while maintaining aspect ratio
-      const scaleX = pageWidth / width;
-      const scaleY = pageHeight / height;
-      const scale = Math.min(scaleX, scaleY);
-
+      const size = width > height ? [842, 595] : [595, 842];
+      const page = pdfDoc.addPage(size);
+      const scale = Math.min(size[0] / width, size[1] / height);
       const scaledWidth = width * scale;
       const scaledHeight = height * scale;
 
-      // Center the image on the page
-      const x = (pageWidth - scaledWidth) / 2;
-      const y = (pageHeight - scaledHeight) / 2;
-
       page.drawImage(image, {
-        x,
-        y,
+        x: (size[0] - scaledWidth) / 2,
+        y: (size[1] - scaledHeight) / 2,
         width: scaledWidth,
         height: scaledHeight,
       });
@@ -176,9 +169,11 @@ class FileMerger {
         this.isPdfFile(file.originalname) || this.isImageFile(file.originalname)
     );
 
-    if (validFiles.length === 0) {
+    // Refuse the whole request rather than leave a page out silently.
+    if (validFiles.length !== files.length) {
+      const bad = files.find((file) => !validFiles.includes(file));
       throw new Error(
-        "No valid files found. Supported formats: PDF, JPG, PNG, BMP, TIFF, WEBP"
+        `Cannot merge ${bad.originalname}. Supported formats: PDF, JPG, PNG, BMP, TIFF, WEBP, HEIC`
       );
     }
 

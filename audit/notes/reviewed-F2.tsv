@@ -1,0 +1,5 @@
+hms/src/Pages/DoctorApp/DischargeAiWriteSection.jsx	1-830	full	Bridges the headless AI chart panel (medicines, labs, condition) to the discharge form and draft save
+hms/src/Pages/DoctorApp/DischargeHospitalStayStep.jsx	1-845	full	Orphan: older step 1 'Course in hospital' AI editor, not imported anywhere
+hms/src/Pages/DoctorApp/DischargeSummaryScreen.jsx	1-5453	full	Discharge summary editor, autosave, sign-off, print, WhatsApp, discharge action
+hms/src/Pages/DoctorApp/EmergencyAssessmentForm.jsx	1-1487	full	Four-step ERA wizard: patient, AI write, ward, admit; also edits an existing stay's ER chart
+hms/src/Pages/DoctorApp/PatientRecordScreen.jsx	1-3033	full	Inpatient record: ER view, notes, reports, treatment, vitals, insulin, consents, discharge overlay

@@ -24,6 +24,18 @@ function runWithTenantScope(scope, fn) {
   return storage.run(scope, fn);
 }
 
+/**
+ * Runs work that must see every branch of the hospital: the patient's medical
+ * history, number series, "already admitted" checks and removing a patient.
+ * Everything else stays inside the chosen branch (utils/branchScope.js).
+ */
+function acrossBranches(fn) {
+  const scope = storage.getStore();
+  if (!scope || scope.anyBranch) return Promise.resolve().then(fn);
+  // Awaited inside, because a query only runs when it is awaited.
+  return storage.run({ ...scope, anyBranch: true }, async () => await fn());
+}
+
 function getTenantScope() {
   return storage.getStore() || null;
 }
@@ -148,6 +160,7 @@ function installTenantScopePlugin() {
 installTenantScopePlugin();
 
 module.exports = {
+  acrossBranches,
   runWithTenantScope,
   getTenantScope,
   tenantScopePlugin,

@@ -17,6 +17,30 @@ const { registerTenantModels, TENANT_MODELS } = require("../utils/tenantModels")
  * @param {boolean} options.dropSourceDb - Drop isolated DB when migrating isolated -> shared (default false)
  * @returns {Promise<Object>} Migration results
  */
+/**
+ * Copy raw documents (no schema, so legacy fields survive) and confirm that
+ * every one arrived before the caller is allowed to remove the originals.
+ */
+async function copyRaw(Source, Target, filter, extra = {}) {
+  const docs = await Source.collection.find(filter).toArray();
+  for (const doc of docs) {
+    await Target.collection.replaceOne(
+      { _id: doc._id },
+      { ...doc, ...extra },
+      { upsert: true },
+    );
+  }
+  const copied = await Target.collection.countDocuments({
+    _id: { $in: docs.map((d) => d._id) },
+  });
+  if (copied !== docs.length) {
+    throw new Error(
+      `Copy incomplete for ${Source.modelName}: ${copied} of ${docs.length}`,
+    );
+  }
+  return docs;
+}
+
 async function migrateHospitalTenancy(hospitalId, targetMode, options = {}) {
   const { cleanupSource = true, dropSourceDb = false } = options;
 
@@ -73,17 +97,8 @@ async function migrateHospitalTenancy(hospitalId, targetMode, options = {}) {
         const SourceModel = sharedConn.model(modelName);
         const TargetModel = isolatedConn.model(modelName);
 
-        const docs = await SourceModel.find(hospitalMatch).lean();
+        const docs = await copyRaw(SourceModel, TargetModel, hospitalMatch);
         if (docs.length > 0) {
-          // Insert into isolated database
-          for (const doc of docs) {
-            await TargetModel.updateOne(
-              { _id: doc._id },
-              { $set: doc },
-              { upsert: true }
-            );
-          }
-
           // Cleanup from shared database if requested
           if (cleanupSource) {
             await SourceModel.deleteMany(hospitalMatch);
@@ -127,18 +142,11 @@ async function migrateHospitalTenancy(hospitalId, targetMode, options = {}) {
         const SourceModel = isolatedConn.model(modelName);
         const TargetModel = sharedConn.model(modelName);
 
-        const docs = await SourceModel.find({}).lean();
+        // Ensure hospitalId is always attached
+        const docs = await copyRaw(SourceModel, TargetModel, {}, {
+          hospitalId: hospitalObjId,
+        });
         if (docs.length > 0) {
-          for (const doc of docs) {
-            // Ensure hospitalId is always attached
-            doc.hospitalId = hospitalObjId;
-            await TargetModel.updateOne(
-              { _id: doc._id },
-              { $set: doc },
-              { upsert: true }
-            );
-          }
-
           migrationStats[modelName] = docs.length;
           totalDocsMigrated += docs.length;
           console.log(`   📦 Migrated ${docs.length} ${modelName} doc(s) -> shared DB`);

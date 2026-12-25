@@ -1,0 +1,65 @@
+hms/.eslintrc.cjs	1-22	full	lint config
+hms/index.html	1-198	full	shell and boot watchdog
+hms/package.json	1-62	full	deps
+hms/postcss.config.js	1-6	full	css build
+hms/tailwind.config.js	1-61	full	theme
+hms/vite.config.js	1-28	full	vite config
+hms/src/App.jsx	1-1235	full	staff routes by role
+hms/src/PublicApp.jsx	1-77	full	public patient routes
+hms/src/firebase.js	1-20	full	firebase client init
+hms/src/index.css	1-122	full	global and print css
+hms/src/main.jsx	1-101	full	boot
+hms/src/prettier.config.js	1-7	full	format config
+hms/src/reportWebVitals.jsx	1-13	full	unused CRA stub
+hms/src/setupTests.jsx	1-5	full	unused jest setup
+hms/src/store.jsx	1-426	full	redux ui state
+hms/src/helpers/accountsTheme.js	1-42	full	ui tokens
+hms/src/helpers/amountInWords.js	1-80	full	rupees in words
+hms/src/helpers/appointmentUtils.js	1-92	full	appointment display
+hms/src/helpers/batchExpiryUtils.js	1-143	full	batch expiry checks
+hms/src/helpers/bedUtils.js	1-62	full	bed status write
+hms/src/helpers/billPrintSettings.js	1-481	full	print settings and css
+hms/src/helpers/cartDefaults.js	1-24	full	cart date defaults
+hms/src/helpers/checkoutPaymentUtils.js	1-73	full	payment type/status/split
+hms/src/helpers/clinicalLabOrder.js	1-161	full	unbilled clinical lab receipts
+hms/src/helpers/clinicalNoteMatcher.js	1-781	full	drug/lab fuzzy matching
+hms/src/helpers/clinicalReportPrint.js	1-946	full	lab/radiology print html
+hms/src/helpers/dischargeApprovalUtils.js	1-200	full	discharge sign-off roles
+hms/src/helpers/dischargeAutofillMerge.js	1-260	full	autofill merge
+hms/src/helpers/dischargeTextFormat.js	1-166	full	format marks
+hms/src/helpers/dischargeTitle.js	1-11	full	summary title
+hms/src/helpers/ipdClinicalNoteApply.js	1-2003	full	AI note and order apply
+hms/src/helpers/clinicalOrderPackageApply.js	1-330	full	clinicalOrderPackageApply helper
+hms/src/helpers/clinicalRoleUtils.js	1-47	full	clinicalRoleUtils helper
+hms/src/helpers/consultantDoctorList.js	1-83	full	consultantDoctorList helper
+hms/src/helpers/cultureReport.js	1-203	full	cultureReport helper
+hms/src/helpers/departmentStaffLink.js	1-36	full	departmentStaffLink helper
+hms/src/helpers/dischargeAiWriteApply.js	1-184	full	dischargeAiWriteApply helper
+hms/src/helpers/dischargeDocumentSections.js	1-588	full	dischargeDocumentSections helper
+hms/src/helpers/dischargeUtils.js	1-290	full	dischargeUtils helper
+hms/src/helpers/doctorDisplayName.js	1-28	full	doctorDisplayName helper
+hms/src/helpers/doctorPatientAccess.js	1-42	full	doctorPatientAccess helper
+hms/src/helpers/entitlementPath.js	1-121	full	entitlementPath helper
+hms/src/helpers/entitlementUtils.js	1-39	full	entitlementUtils helper
+hms/src/helpers/eraAiWriteApply.js	1-305	full	eraAiWriteApply helper
+hms/src/helpers/eraConsciousness.js	1-60	full	eraConsciousness helper
+hms/src/helpers/eraCoverage.js	1-155	full	eraCoverage helper
+hms/src/helpers/eraFormDefaults.js	1-543	full	eraFormDefaults helper
+hms/src/helpers/eraPrint.js	1-389	full	eraPrint helper
+hms/src/helpers/expenseUtils.js	1-24	full	expenseUtils helper
+hms/src/helpers/formFieldClasses.js	1-65	full	formFieldClasses helper
+hms/src/helpers/getHSNandGST.js	1-68	full	getHSNandGST helper
+hms/src/helpers/historyReceiptUtils.js	1-172	full	historyReceiptUtils helper
+hms/src/helpers/hospitalBranding.js	1-28	full	hospitalBranding helper
+hms/src/helpers/insulinData.js	1-127	full	insulinData helper
+hms/src/helpers/insuranceCalculation.js	1-659	full	insuranceCalculation helper
+hms/src/helpers/insuranceConstants.js	1-13	full	insuranceConstants helper
+hms/src/helpers/insuranceUtils.js	1-9	full	insuranceUtils helper
+hms/src/helpers/inventoryRoutes.js	1-193	full	inventoryRoutes helper
+hms/src/helpers/investigationScope.js	1-90	full	investigationScope helper
+hms/src/helpers/investigationsEdit.js	1-85	full	investigationsEdit helper
+hms/src/helpers/ipdAiHelper.js	1-106	full	ipdAiHelper helper
+hms/src/helpers/ipdNoteTemplates.js	1-121	full	ipdNoteTemplates helper
+hms/src/helpers/labPackageResults.js	1-189	full	labPackageResults helper
+hms/src/helpers/labPurchaseRoutes.js	1-66	full	labPurchaseRoutes helper
+hms/src/helpers/leaveHelpers.js	1-155	full	leaveHelpers helper

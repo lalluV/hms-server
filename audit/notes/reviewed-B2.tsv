@@ -1,0 +1,46 @@
+hms-server/config/planEntitlements.js	1-91	full	plan to module map
+hms-server/middleware/entitlements.js	1-106	full	load hospital entitlements, module gate
+hms-server/models/Adjustment.js	1-25	full	Mongoose model Adjustment
+hms-server/models/AdvanceReceipt.js	1-53	full	Mongoose model AdvanceReceipt
+hms-server/models/DiagnosticsReceipt.js	1-97	full	Mongoose model DiagnosticsReceipt
+hms-server/models/Expense.js	1-31	full	Mongoose model Expense
+hms-server/models/Holiday.js	1-27	full	Mongoose model Holiday
+hms-server/models/IndentStore.js	1-35	full	Mongoose model IndentStore
+hms-server/models/InsuranceCompany.js	1-34	full	Mongoose model InsuranceCompany
+hms-server/models/InsuranceExclusion.js	1-21	full	Mongoose model InsuranceExclusion
+hms-server/models/InsuranceSettings.js	1-23	full	Mongoose model InsuranceSettings
+hms-server/models/InsuranceTariff.js	1-38	full	Mongoose model InsuranceTariff
+hms-server/models/LabInventory.js	1-42	full	Mongoose model LabInventory
+hms-server/models/Leave.js	1-34	full	Mongoose model Leave
+hms-server/models/PatientCommissionLink.js	1-18	full	Mongoose model PatientCommissionLink
+hms-server/models/PharmacyInventory.js	1-43	full	Mongoose model PharmacyInventory
+hms-server/models/PharmacyReceipt.js	1-58	full	Mongoose model PharmacyReceipt
+hms-server/models/Shift.js	1-29	full	Mongoose model Shift
+hms-server/models/Vendor.js	1-37	full	Mongoose model Vendor
+hms-server/routes/adjustments.js	1-100	full	routes/helpers for adjustments
+hms-server/routes/advanceReceipts.js	1-210	full	IP advances and final bills
+hms-server/routes/commissions.js	1-1056	full	live referral commission calculation
+hms-server/routes/dashboard.js	1-122	full	statistics and digest endpoints
+hms-server/routes/diagnosticsReceipts.js	1-792	full	lab bill CRUD, public report, WhatsApp
+hms-server/routes/expenses.js	1-135	full	routes/helpers for expenses
+hms-server/routes/holidays.js	1-115	full	routes/helpers for holidays
+hms-server/routes/indentStoreRoutes.js	1-130	full	routes/helpers for indentStoreRoutes
+hms-server/routes/insuranceCases.js	1-195	full	routes/helpers for insuranceCases
+hms-server/routes/insuranceExclusions.js	1-99	full	routes/helpers for insuranceExclusions
+hms-server/routes/insuranceRoutes.js	1-116	full	routes/helpers for insuranceRoutes
+hms-server/routes/insuranceSettings.js	1-55	full	routes/helpers for insuranceSettings
+hms-server/routes/insuranceTariffs.js	1-94	full	routes/helpers for insuranceTariffs
+hms-server/routes/labInventoryRoutes.js	1-318	full	routes/helpers for labInventoryRoutes
+hms-server/routes/leaves.js	1-174	full	routes/helpers for leaves
+hms-server/routes/pharmacy.js	1-629	full	pharmacy inventory CRUD, search, invoice scan
+hms-server/routes/pharmacyReceipts.js	1-262	full	pharmacy bill CRUD
+hms-server/routes/shifts.js	1-307	full	routes/helpers for shifts
+hms-server/routes/vendorRoutes.js	1-113	full	routes/helpers for vendorRoutes
+hms-server/services/dashboardStats.js	1-654	full	revenue aggregation
+hms-server/services/digestScheduler.js	1-178	full	daily WhatsApp digest scheduler
+hms-server/services/entitlementsService.js	1-141	full	subscription status to entitlements
+hms-server/utils/applyTenantEntitlements.js	1-43	full	middleware stack per router
+hms-server/utils/enrichLeave.js	1-73	full	leave payload enrichment
+hms-server/utils/insuranceCalculation.js	1-608	full	server insurance maths
+hms-server/utils/insuranceConstants.js	1-57	full	routes/helpers for insuranceConstants
+hms-server/utils/visitReceiptScope.js	1-51	full	match receipt to visit/stay

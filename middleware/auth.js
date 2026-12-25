@@ -1,7 +1,6 @@
 const mongoose = require("mongoose");
 const { verifyToken, readTokenFromRequest } = require("../utils/jwt");
 const { resolveTenantConnection } = require("../utils/tenantRouter");
-const { TtlCache } = require("../utils/ttlCache");
 
 /**
  * Staff authentication.
@@ -14,29 +13,40 @@ const { TtlCache } = require("../utils/ttlCache");
  *   within a minute instead of waiting for the token to expire.
  */
 
-const STAFF_STATUS_TTL = Number(process.env.STAFF_STATUS_CACHE_MS || 60_000);
-const staffStatusCache = new TtlCache({ ttlMs: STAFF_STATUS_TTL, maxEntries: 50_000 });
+const staffStatusCache = require("../utils/staffStatusCache");
 
-async function isStaffActive(hospitalId, staffId) {
+/** The account as it is now: a token never outlives a role change. */
+async function staffStatus(hospitalId, staffId) {
   const key = `${hospitalId}:${staffId}`;
   const cached = staffStatusCache.get(key);
   if (cached !== undefined) return cached;
 
   if (!mongoose.Types.ObjectId.isValid(String(staffId))) {
-    staffStatusCache.set(key, false);
-    return false;
+    return { active: false };
   }
 
   const conn = await resolveTenantConnection(String(hospitalId));
   const Staff = conn.model("Staff");
-  const staff = await Staff.findById(staffId).select("active hospitalId").lean();
-  const ok = Boolean(
-    staff &&
-      staff.active !== false &&
-      (!staff.hospitalId || String(staff.hospitalId) === String(hospitalId)),
-  );
-  staffStatusCache.set(key, ok);
-  return ok;
+  const staff = await Staff.findById(staffId).select("active hospitalId type passwordChangedAt passwordKeepIat")
+    .lean();
+  const status = {
+    active: Boolean(
+      staff &&
+        staff.active !== false &&
+        (!staff.hospitalId || String(staff.hospitalId) === String(hospitalId)),
+    ),
+    type: staff?.type,
+    changedAt: staff?.passwordChangedAt
+      ? Math.floor(new Date(staff.passwordChangedAt).getTime() / 1000)
+      : 0,
+    keepIat: staff?.passwordKeepIat || 0,
+  };
+  staffStatusCache.set(key, status);
+  return status;
+}
+
+async function isStaffActive(hospitalId, staffId) {
+  return (await staffStatus(hospitalId, staffId)).active;
 }
 
 function invalidateStaffStatus(hospitalId, staffId) {
@@ -76,8 +86,16 @@ function buildAuth({ allowPatient = false } = {}) {
       }
     } else {
       try {
-        const active = await isStaffActive(user.hospitalId, user.id);
-        if (!active) {
+        const status = await staffStatus(user.hospitalId, user.id);
+        if (status.type) user.type = status.type;
+        const issued = decoded.iat || 0;
+        if (status.changedAt > issued && issued !== status.keepIat) {
+          return res.status(401).json({
+            code: "TOKEN_EXPIRED",
+            message: "Your password was changed. Please log in again.",
+          });
+        }
+        if (!status.active) {
           return res.status(401).json({
             code: "ACCOUNT_INACTIVE",
             message: "Your account is inactive or no longer exists.",
@@ -90,6 +108,7 @@ function buildAuth({ allowPatient = false } = {}) {
     }
 
     req.user = user;
+    req.tokenIssuedAt = decoded.iat;
     req.hospitalId = String(user.hospitalId);
     return next();
   };

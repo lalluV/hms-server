@@ -9,20 +9,16 @@ const {
   emptyBillBreakdown,
 } = require("./insuranceConstants");
 
+const { pharmacyNet } = require("./billBalance");
+const { chargesTotal } = require("./stayCharges");
+
 const toAmount = (value) => {
   const amount = Number(value);
   return Number.isFinite(amount) ? amount : 0;
 };
 
-const getItems = (receipt) => receipt?.items || [];
-
-const getBatchAmount = (batch) =>
-  toAmount(
-    batch?.bill_amount ?? toAmount(batch?.mrp) * toAmount(batch?.quantity),
-  );
-
-const getLineAmount = (rate, quantity) =>
-  toAmount(rate) * (toAmount(quantity) || 1);
+/** A procedure is any "Procedure…" category; every other item counts as a service, so nothing is left off a bill. */
+const isProcedure = (item) => /^procedure/i.test(String(item?.category || item?.mainCategory || "").trim());
 
 function getBillingEndDate(patient, endDate = new Date()) {
   if (!patient || patient.active !== false) {
@@ -40,6 +36,16 @@ function getBillingEndDate(patient, endDate = new Date()) {
 function matchesCompanyId(entity, targetId) {
   if (!targetId || !entity?.companyId) return false;
   return String(entity.companyId) === String(targetId);
+}
+
+/** A condition-specific exclusion only removes cover for that condition. */
+function exclusionApplies(exclusion, patient) {
+  const condition = String(exclusion.excludedCondition || "").trim().toLowerCase();
+  const diagnosis = String(
+    patient?.provisionalDiagnosis || patient?.diagnosis || "",
+  ).trim().toLowerCase();
+  if (!condition || !diagnosis) return true;
+  return diagnosis.includes(condition) || condition.includes(diagnosis);
 }
 
 function isTariffValid(tariff, asOf = new Date()) {
@@ -84,6 +90,13 @@ function tariffDeductible(tariff, prefix) {
   return tariffSpecific(tariff, `${prefix}Deductible`);
 }
 
+/** A transfer day is billed to the ward moved into; the last day is included. */
+function daysInWard(start, end, isLast) {
+  if (!start.isValid() || !end.isValid()) return 0;
+  const nights = end.startOf("day").diff(start.startOf("day"), "day");
+  return Math.max(0, nights + (isLast ? 1 : 0));
+}
+
 function calculateWardChargesWithDailyInsurance(
   patient,
   applicableTariff,
@@ -112,10 +125,7 @@ function calculateWardChargesWithDailyInsurance(
 
     const start = dayjs(currentTransfer.transferDate);
     const end = dayjs(nextTransfer.transferDate);
-    const daysSpent =
-      start.isValid() && end.isValid()
-        ? Math.max(0, end.diff(start, "day") + 1)
-        : 0;
+    const daysSpent = daysInWard(start, end, i === patientTransfers.length - 1);
     const wardPrice = toAmount(currentTransfer.price);
 
     for (let day = 0; day < daysSpent; day++) {
@@ -146,7 +156,7 @@ function calculateWardChargesWithDailyInsurance(
       totalWardCoverage += dailyCoverage;
 
       dailyBreakdown.push({
-        day: day + 1,
+        day: dailyBreakdown.length + 1,
         date: dayjs(currentTransfer.transferDate)
           .add(day, "day")
           .format("YYYY-MM-DD"),
@@ -215,72 +225,18 @@ function calculateBillBreakdown(
     };
     const start = dayjs(currentTransfer.transferDate);
     const endDay = dayjs(nextTransfer.transferDate);
-    const daysSpent =
-      start.isValid() && endDay.isValid()
-        ? Math.max(0, endDay.diff(start, "day") + 1)
-        : 0;
+    const daysSpent = daysInWard(start, endDay, i === patientTransfers.length - 1);
     wardCharges += daysSpent * toAmount(currentTransfer.price);
   }
 
-  const consultationCharges = patientConsultations.reduce(
-    (total, receipt) =>
-      total +
-      getItems(receipt).reduce(
-        (sum, item) => sum + getLineAmount(item.charges, item.quantity),
-        0,
-      ),
-    0,
-  );
-
-  const investigationCharges = patientDiagnostics.reduce(
-    (total, receipt) => {
-      const lineTotal = getItems(receipt).reduce(
-        (sum, item) => sum + toAmount(item.price),
-        0,
-      );
-      return (
-        total + (receipt.type === "lab-sale-return" ? -lineTotal : lineTotal)
-      );
-    },
-    0,
-  );
-
-  const procedureCharges = patientActions.reduce(
-    (total, receipt) =>
-      total +
-      getItems(receipt)
-        .filter((data) => data.category === "Procedure Charges")
-        .reduce(
-          (sum, item) => sum + getLineAmount(item.rate, item.quantity),
-          0,
-        ),
-    0,
-  );
-
-  const serviceCharges = patientActions.reduce(
-    (total, receipt) =>
-      total +
-      getItems(receipt)
-        .filter((data) => data.category === "Service Charges")
-        .reduce(
-          (sum, item) => sum + getLineAmount(item.rate, item.quantity),
-          0,
-        ),
-    0,
-  );
+  const consultationCharges = chargesTotal("consultation", patientConsultations);
+  const investigationCharges = chargesTotal("lab", patientDiagnostics);
+  const procedureCharges = chargesTotal("action", patientActions, isProcedure);
+  const serviceCharges = chargesTotal("action", patientActions, (item) => !isProcedure(item));
 
   const pharmacyCharges = patientSales.reduce(
     (total, receipt) =>
-      total +
-      getItems(receipt).reduce((prev, item) => {
-        const batchTotal = (item?.batches || []).reduce(
-          (batchPrev, batch) => batchPrev + getBatchAmount(batch),
-          0,
-        );
-        return receipt.type === "pharmacy-sale-return"
-          ? prev - batchTotal
-          : prev + batchTotal;
-      }, 0),
+      total + (receipt.type === "pharmacy-sale-return" ? -1 : 1) * pharmacyNet(receipt),
     0,
   );
 
@@ -292,18 +248,6 @@ function calculateBillBreakdown(
     Service: serviceCharges,
     Pharmacy: pharmacyCharges,
   };
-}
-
-function calculateTotalAdvance(advanceReceipts, patientId, endDate = new Date()) {
-  const end = dayjs(endDate);
-  return advanceReceipts
-    .filter(
-      (r) =>
-        r.patientId === patientId &&
-        (dayjs(r.createdAt).isBefore(end) ||
-          dayjs(r.createdAt).isSame(end, "day")),
-    )
-    .reduce((sum, r) => sum + toAmount(r.advanceAmount), 0);
 }
 
 function calculateInsuranceCoverage(
@@ -357,49 +301,43 @@ function calculateInsuranceCoverage(
   }
 
   if (settings.requirePolicyNumber && !patient.policy_number) {
-    warnings.push("Policy number is required but missing on patient record.");
+    warnings.push("The policy number is missing. Add it on the patient's profile.");
   }
 
-  const applicableTariff = (tariffs || []).find((t) =>
+  // A renewed tariff wins over an expired one for the same company.
+  const companyTariffs = (tariffs || []).filter((t) =>
     matchesCompanyId(t, patient.insurance_providerId),
   );
+  let applicableTariff =
+    companyTariffs.find((t) => isTariffValid(t, endDate)) || companyTariffs[0];
+  const tariffFound = Boolean(applicableTariff);
 
   if (!applicableTariff) {
-    if (settings.defaultCoveragePercentage > 0) {
-      const pct = toAmount(settings.defaultCoveragePercentage);
-      let fallbackCoverage = (totalBill * pct) / 100;
-      if (settings.defaultCoverageLimit > 0) {
-        fallbackCoverage = Math.min(
-          fallbackCoverage,
-          toAmount(settings.defaultCoverageLimit),
-        );
-      }
-      baseResult.insuranceCoverage = fallbackCoverage;
-      baseResult.patientPayable = Math.max(0, totalBill - fallbackCoverage);
-      baseResult.coveragePercentage = pct;
-      warnings.push(
-        "No company tariff found — applied default coverage from settings.",
-      );
-    } else {
+    if (!(toAmount(settings.defaultCoveragePercentage) > 0)) {
       warnings.push("No tariff configured for this insurance company.");
+      return baseResult;
     }
-    return baseResult;
+    applicableTariff = {
+      coveragePercentage: Math.min(toAmount(settings.defaultCoveragePercentage), 100),
+      coverageLimit: toAmount(settings.defaultCoverageLimit),
+    };
+    warnings.push(
+      "No tariff for this insurer yet, so the default cover from Insurance settings is used.",
+    );
   }
 
   if (!isTariffValid(applicableTariff, endDate)) {
-    warnings.push("Insurance tariff is outside its validity period.");
+    warnings.push("The tariff for this insurer is outside its validity dates, so no cover is applied.");
     baseResult.tariffFound = true;
     baseResult.tariffValid = false;
     return baseResult;
   }
 
-  baseResult.tariffFound = true;
-  baseResult.tariffValid = true;
-
   const applicableExclusions = (exclusions || []).filter(
     (e) =>
       matchesCompanyId(e, patient.insurance_providerId) &&
-      (String(e.status || "active").toLowerCase() === "active"),
+      (String(e.status || "active").toLowerCase() === "active") &&
+      exclusionApplies(e, patient),
   );
 
   const exclusionsApplied = [];
@@ -554,6 +492,8 @@ function calculateInsuranceCoverage(
   } else if (coPayType === "fixed" && coPayLimit > 0) {
     coPayAmount = coPayLimit;
   }
+  // A co-pay is a share of the covered amount, so it cannot exceed it.
+  coPayAmount = Math.min(coPayAmount, totalInsuranceCoverage);
 
   const patientPayable = Math.max(
     0,
@@ -591,15 +531,14 @@ function calculateInsuranceCoverage(
     coPayType,
     serviceCoverageDetails,
     warnings,
-    tariffFound: true,
-    tariffValid: true,
+    tariffFound,
+    tariffValid: tariffFound,
   };
 }
 
 module.exports = {
   calculateBillBreakdown,
   calculateInsuranceCoverage,
-  calculateTotalAdvance,
   calculateWardChargesWithDailyInsurance,
   getBillingEndDate,
   isTariffValid,

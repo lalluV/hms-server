@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const indentStoreSchema = new mongoose.Schema(
   {
@@ -30,5 +31,8 @@ const indentStoreSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Belongs to the branch it was made in; without one, to the main branch.
+indentStoreSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("IndentStore", indentStoreSchema);

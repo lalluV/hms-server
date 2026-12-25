@@ -1,0 +1,71 @@
+hms-server/config/portalStaffSeed.js	1-172	full	demo staff accounts with fixed passwords
+hms-server/config/rolePermissions.js	1-136	full	role to permission map (staff, self, branches, activity only)
+hms-server/middleware/activityLogger.js	1-333	full	rule-based activity log with before/after diff
+hms-server/middleware/adminAuth.js	1-48	full	platform admin JWT check
+hms-server/middleware/auth.js	1-105	full	staff JWT check plus cached active flag
+hms-server/middleware/branchContext.js	1-95	full	x-branch-id resolution
+hms-server/middleware/dbErrorHandler.js	1-135	full	final DB error mapping
+hms-server/middleware/flexibleAuth.js	1-43	full	admin or staff token
+hms-server/middleware/rateLimiter.js	1-80	full	in-memory fixed window limiter
+hms-server/middleware/rolePermissions.js	1-169	full	permission and target staff guards
+hms-server/middleware/sanitize.js	1-50	full	strips $ keys from bodies
+hms-server/middleware/securityHeaders.js	1-33	full	API security headers
+hms-server/middleware/tenantDb.js	1-61	full	tenant connection and scope for authenticated routes
+hms-server/middleware/tenantDbFromQuery.js	1-44	full	tenant connection for public routes
+hms-server/models/Action.js	1-47	full	service/procedure bill
+hms-server/models/ActivityLog.js	1-47	full	activity rows, 365 day TTL
+hms-server/models/AdminUser.js	1-14	full	platform admin
+hms-server/models/Appointment.js	1-53	full	appointment
+hms-server/models/AuditLog.js	1-17	full	staff change audit (master DB)
+hms-server/models/Branch.js	1-41	full	hospital location
+hms-server/models/ClinicalCase.js	1-58	full	doctor memory case
+hms-server/models/ClinicalOrderPackage.js	1-12	full	schemaless order package
+hms-server/models/Consultation.js	1-47	full	consultation bill
+hms-server/models/Department.js	1-28	full	department
+hms-server/models/Hospital.js	1-115	full	tenant master row
+hms-server/models/IPAdmission.js	1-185	full	inpatient stay with embedded charts
+hms-server/models/NurseDesc.js	1-28	full	service price list
+hms-server/models/Patient.js	1-138	full	patient (master registration; tenant uses tenantModels copy)
+hms-server/models/Prescription.js	1-105	full	OP visit
+hms-server/models/Staff.js	1-53	full	staff (master registration)
+hms-server/models/Ward.js	1-42	full	ward with embedded beds
+hms-server/routes/actions.js	1-292	full	service/procedure bills
+hms-server/routes/activityLogs.js	1-47	full	activity log list
+hms-server/routes/adminAuth.js	1-144	full	platform admin login/register
+hms-server/routes/appointments.js	1-308	full	appointments CRUD, WhatsApp notice
+hms-server/routes/auth.js	1-777	full	staff login, /me, branding profile, entitlements, password change, self-serve signup
+hms-server/routes/branches.js	1-232	full	branch CRUD
+hms-server/routes/clinicalOrderPackageRoutes.js	1-117	full	doctor order packages
+hms-server/routes/consultations.js	1-255	full	consultation bills
+hms-server/routes/departments.js	1-142	full	department CRUD
+hms-server/routes/hospitals.js	1-337	full	hospital onboarding and migration
+hms-server/routes/ipAdmissions.js	1-1007	full	admit, ERA, transfer, discharge, stay update
+hms-server/routes/nurseDesc.js	1-134	full	service price list
+hms-server/routes/patients.js	1-1646	full	patient CRUD, public OP registration, interim bill, outside reports
+hms-server/routes/prescriptions.js	1-1461	full	OP visits, queue, check-in, public link, WhatsApp
+hms-server/routes/staff.js	1-456	full	staff CRUD
+hms-server/routes/wards.js	1-123	full	ward CRUD
+hms-server/services/databaseProvisioner.js	1-293	full	isolated DB provisioning
+hms-server/services/portalStaffSeeder.js	1-103	full	demo staff seeder
+hms-server/services/tenancyMigrationService.js	1-189	full	shared/isolated migration
+hms-server/utils/activityDiff.js	1-236	full	before/after diff for activity log
+hms-server/utils/admitPatient.js	1-639	full	admission and ERA service
+hms-server/utils/auditLog.js	1-22	full	audit writer
+hms-server/utils/bedAllocation.js	1-69	full	atomic bed claim/release
+hms-server/utils/branchScope.js	1-333	full	branch stamping, filters and caches
+hms-server/utils/clinicalMode.js	1-59	full	clinical (no billing) mode
+hms-server/utils/clinicalStaffRoles.js	1-27	full	nurse/MO role helpers
+hms-server/utils/config.js	1-66	full	startup config validation
+hms-server/utils/dbHealth.js	1-162	full	DB health helpers (unused)
+hms-server/utils/doctorPatientAccess.js	1-86	full	doctor visibility helpers
+hms-server/utils/jwt.js	1-48	full	JWT helpers
+hms-server/utils/localDate.js	1-24	full	IST date helpers
+hms-server/utils/patientFields.js	1-324	full	person field lists, OP/IP/discharged presentation and roster sets
+hms-server/utils/publicOpRegistration.js	1-314	full	public OP registration helpers
+hms-server/utils/summaryAdmission.js	1-33	full	pick stay for summary
+hms-server/utils/syncHospitalIds.js	1-366	full	cascade UMR/IP number changes
+hms-server/utils/tenantContext.js	1-156	full	global tenant scope plugin
+hms-server/utils/tenantDb.js	1-341	full	connection pools
+hms-server/utils/tenantModels.js	1-452	full	tenant schema registration
+hms-server/utils/tenantRouter.js	1-68	full	shared/isolated routing
+hms-server/utils/ttlCache.js	1-42	full	bounded TTL cache

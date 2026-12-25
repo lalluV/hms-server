@@ -1,0 +1,34 @@
+hms/src/Pages/Lab/SaleBills/LabResultManager.jsx	1-3393	full	Lab result entry, scan, culture save, print and WhatsApp for one bill
+hms/src/Pages/Lab/SaleBills/LabResultPrintPreview.jsx	1-499	full	Select and print lab results
+hms/src/Pages/Lab/SaleBills/RadiologyReportDialog.jsx	1-1437	full	Write, attach, print and send imaging reports
+hms/src/components/Lab/CultureReportForm.jsx	1-344	full	Culture and sensitivity entry form
+hms/src/components/Lab/LabReportScan.jsx	1-163	full	AI scan button and notes for one test
+hms/src/Pages/Lab/SaleBills/LabSaleBillHistory.jsx	1-1562	full	Lab and radiology bill list, phlebotomist, results entry point
+hms/src/Pages/Lab/SaleBills/LabSaleBillReceipt.jsx	1-205	full	Printed lab sale and return receipt
+hms/src/Pages/Lab/SaleBills/PackageTestsPicker.jsx	1-167	full	Choose tests for a package
+hms/src/Pages/Lab/Sale/CreateLabSale.jsx	1-584	full	Lab cart and checkout
+hms/src/Pages/Lab/Sale/CreateLabReturn.jsx	1-350	full	Lab refund processing
+hms/src/Pages/Lab/Sale/LabSalePage.jsx	1-162	full	Patient choice for lab sale
+hms/src/Pages/Lab/Sale/LabReturnPage.jsx	1-238	full	Invoice choice for lab return
+hms/src/Pages/Lab/Sale/LabHistoryPage.jsx	1-44	full	Wrapper for history
+hms/src/Pages/Lab/services/createDiagnosticsDoc.jsx	1-170	full	Creates lab sale bill and updates patient
+hms/src/Pages/Lab/SaleBills/AddTestInventory.jsx	1-2474	full	Create and edit tests and packages
+hms/src/Pages/Lab/SaleBills/AddParameter.jsx	1-387	full	Add result parameter
+hms/src/Pages/Lab/SaleBills/LabInventory.jsx	1-1202	full	Lab stock, parameters and tests lists
+hms/src/Pages/Lab/SaleBills/LabInventoryItem.jsx	1-228	full	Lab stock row and details
+hms/src/Pages/Lab/services/createLabPurchaseDoc.js	1-125	full	Creates lab purchase record
+hms/src/Pages/Lab/Lab.jsx	1-31	full	Lab landing page
+hms/src/components/Lab/LabShell.jsx	1-59	full	Lab page frame
+hms/src/components/Lab/LabSubTabs.jsx	1-65	full	Lab tabs
+hms/src/components/Lab/LabPurchaseShell.jsx	1-42	full	Lab purchase page frame
+hms/src/components/Lab/LabPurchaseSubTabs.jsx	1-40	full	Lab purchase tabs
+hms/src/Pages/Lab/LabIndentsList.jsx	1-412	full	F5 review
+hms/src/Pages/Lab/LabPurchaseBills/LabPurchaseBillReceipt.jsx	1-343	full	F5 review
+hms/src/Pages/Lab/LabPurchaseBills/LabPurchaseReturnReceipt.jsx	1-187	full	F5 review
+hms/src/Pages/Lab/SaleBills/LabIndentPage.jsx	1-142	full	F5 review
+hms/src/Pages/Lab/SaleBills/LabPurchaseBill.jsx	1-388	full	F5 review
+hms/src/Pages/Lab/SaleBills/LabPurchaseBillHistory.jsx	1-457	full	F5 review
+hms/src/Pages/Lab/SaleBills/LabPurchaseReturn.jsx	1-295	full	F5 review
+hms/src/Pages/Lab/TableComponents/TableComponent.css	1-33	full	F5 review
+hms/src/Pages/Lab/TableComponents/TableComponentDiagnostics.jsx	1-115	full	F5 review
+hms/src/Pages/Lab/SaleBills/AddLabInventory.jsx	1-391	full	F5 review

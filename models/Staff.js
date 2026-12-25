@@ -2,8 +2,8 @@ const mongoose = require("mongoose");
 
 const staffSchema = new mongoose.Schema(
   {
-    id: { type: String, unique: true, required: true },
-    userId: { type: String, unique: true },
+    id: { type: String, required: true },
+    userId: { type: String },
     password: { type: String },
     /** Last set password (admin reference only; cleared when user changes their own password) */
     loginPassword: { type: String, select: false },
@@ -22,6 +22,8 @@ const staffSchema = new mongoose.Schema(
     department: { type: String },
     imgUrl: { type: String },
     signatureUrl: { type: String },
+    passwordChangedAt: { type: Date },
+    passwordKeepIat: { type: Number },
     hospitalId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Hospital",
@@ -48,5 +50,15 @@ const staffSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+// Staff IDs only need to be unique inside one hospital.
+staffSchema.index({ hospitalId: 1, id: 1 }, { unique: true });
+staffSchema.index(
+  { hospitalId: 1, userId: 1 },
+  { unique: true, partialFilterExpression: { userId: { $type: "string" } } },
+);
+
+
+require("../utils/staffStatusCache").watch(staffSchema);
 
 module.exports = mongoose.model("Staff", staffSchema);

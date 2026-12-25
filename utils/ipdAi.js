@@ -10,6 +10,7 @@ const NOTE_SECTION_ORDER = [
   ["examination", "Examination"],
   ["diagnosis", "Diagnosis"],
   ["advice", "Advice"],
+  ["allergies", "Allergies"],
 ];
 
 const ERA_NOTE_SECTION_ORDER = [
@@ -99,6 +100,7 @@ function parseComposedNoteSections(noteText) {
       if (key) {
         currentKey = key;
         if (!sections[currentKey]) sections[currentKey] = [];
+        if (label === "provisional diagnosis") sections._provisional = true;
         const inline = headerMatch[2]?.trim();
         if (inline) {
           sections[currentKey].push(inline.replace(/^[•\-*]\s*/, "").trim());
@@ -106,7 +108,11 @@ function parseComposedNoteSections(noteText) {
         continue;
       }
     }
-    if (!currentKey) continue;
+    if (!currentKey) {
+      // Text above the first heading is still part of the note.
+      (sections._preamble ||= []).push(line);
+      continue;
+    }
     const item = line.replace(/^[•\-*]\s*/, "").trim();
     if (item) sections[currentKey].push(item);
   }
@@ -116,7 +122,12 @@ function parseComposedNoteSections(noteText) {
 function composeNoteFromSections(sections, sectionOrder = NOTE_SECTION_ORDER) {
   if (!sections || typeof sections !== "object") return "";
   const blocks = [];
-  for (const [key, label] of sectionOrder) {
+  if (sections._preamble?.length) blocks.push(sections._preamble.join("\n"));
+  for (const [key, sectionLabel] of sectionOrder) {
+    const label =
+      key === "diagnosis" && sections._provisional
+        ? "Provisional diagnosis"
+        : sectionLabel;
     const raw = sections[key];
     const items = Array.isArray(raw)
       ? raw
@@ -177,12 +188,13 @@ function formatDoctorNotesLayout(noteText, options = {}) {
   if (!text || /^\s*[SOAP]\s*:/m.test(text)) return text;
 
   text = text.replace(
-    /([^\n])\s*\b(Chief complaints & history of present illness|Chief complaints|Past medical history|Past Medical History|Past history|Systemic examination|Provisional diagnosis|Complaints|Allergies|Examination|Diagnosis|Advice|Doctor'?s?\s*Advice|History)\s*:/gi,
+    // "Family History:" and the like are not the patient's own history heading.
+    /([^\n])\s*(?<!\b(?:family|personal|social|surgical|menstrual|obstetric|birth|drug|treatment)\s)\b(Chief complaints & history of present illness|Chief complaints|Past medical history|Past Medical History|Past history|Systemic examination|Provisional diagnosis|Complaints|Allergies|Examination|Diagnosis|Advice|Doctor'?s?\s*Advice|History)\s*:/gi,
     "$1\n$2:",
   );
 
   let sections = parseComposedNoteSections(text);
-  if (Object.keys(sections).length) {
+  if (Object.keys(sections).some((key) => !key.startsWith("_"))) {
     if (sectionOrder !== ERA_NOTE_SECTION_ORDER) {
       sections = peelHistoryOfFromComplaints(sections);
     }
@@ -196,7 +208,9 @@ function mergeNoteWithOps(currentNoteText, noteOps) {
   if (!ops.length) return String(currentNoteText || "");
 
   const existingSections = parseComposedNoteSections(currentNoteText);
-  const isStructured = Object.keys(existingSections).length > 0;
+  const isStructured = Object.keys(existingSections).some(
+    (key) => !key.startsWith("_"),
+  );
   const sections = { ...existingSections };
 
   for (const op of ops) {

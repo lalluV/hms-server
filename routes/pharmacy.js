@@ -1,13 +1,16 @@
+const { byIdOr } = require("../utils/reference");
+const { escapeRegex } = require("../utils/text");
 // routes/pharmacy.js
 const express = require("express");
 const router = express.Router();
 const mongoose = require("mongoose");
 const MasterMedicine = require("../models/MasterMedicine");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter, branchFilter, hasBranch, stockScope } = require("../utils/branchScope");
 
 applyTenantEntitlements(router, { moduleKey: "pharmacy" });
 const multer = require("multer");
+const { deductStock } = require("../utils/pharmacyStock");
 const path = require("path");
 const axios = require("axios");
 const { scanPharmacyInvoice } = require("../services/pharmacyInvoiceAiService");
@@ -69,6 +72,36 @@ async function populateMasterMedicine(items) {
 }
 
 // Get popular medicines
+const totalQuantity = (batches = []) =>
+  batches.reduce((sum, b) => sum + (Number(b?.quantity) || 0), 0);
+
+function stockProblem(data) {
+  const rows = data.batches || [];
+  const bad = (v) => v !== undefined && (!Number.isFinite(Number(v)) || Number(v) < 0);
+  if (bad(data.quantity) || rows.some((b) => bad(b?.quantity))) {
+    return "Stock cannot be negative";
+  }
+  return null;
+}
+
+/** Sets the total by adjusting the unnumbered batch (or the newest one). */
+function withQuantity(batches = [], quantity) {
+  const rows = batches.map((b) => ({ ...b }));
+  let change = quantity - totalQuantity(rows);
+  if (change > 0) {
+    const open = rows.find((b) => !b.batch_no);
+    if (open) open.quantity = (Number(open.quantity) || 0) + change;
+    else rows.push({ batch_no: "", quantity: change });
+  } else {
+    for (let i = rows.length - 1; i >= 0 && change < 0; i -= 1) {
+      const take = Math.min(Number(rows[i].quantity) || 0, -change);
+      rows[i].quantity = (Number(rows[i].quantity) || 0) - take;
+      change += take;
+    }
+  }
+  return rows;
+}
+
 router.get("/popular", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
@@ -152,16 +185,16 @@ router.get("/search", async (req, res) => {
       active: true,
       ...branchFilter(req),
       $or: [
-        { item_code: { $regex: q, $options: "i" } },
-        { generic_name: { $regex: q, $options: "i" } },
-        { generic_name2: { $regex: q, $options: "i" } },
-        { description: { $regex: q, $options: "i" } },
-        { manufacturer: { $regex: q, $options: "i" } },
+        { item_code: { $regex: escapeRegex(q), $options: "i" } },
+        { generic_name: { $regex: escapeRegex(q), $options: "i" } },
+        { generic_name2: { $regex: escapeRegex(q), $options: "i" } },
+        { description: { $regex: escapeRegex(q), $options: "i" } },
+        { manufacturer: { $regex: escapeRegex(q), $options: "i" } },
       ],
     };
 
     const results = await PharmacyInventory.find(searchQuery)
-      .limit(parseInt(limit))
+      .limit(Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100))
       .sort({ orderingNumber: -1 })
       .lean();
     const populatedResults = await populateMasterMedicine(results);
@@ -210,41 +243,13 @@ router.get("/", async (req, res) => {
   }
 });
 
-// Get pharmacy inventory item by ID
-router.get("/:id", async (req, res) => {
-  try {
-    const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    // Check if id is a valid ObjectId
-    const isValidObjectId = mongoose.Types.ObjectId.isValid(req.params.id);
-
-    // Build query - only use _id if it's a valid ObjectId
-    const query = {
-      hospitalId: req.hospitalId,
-    };
-
-    if (isValidObjectId) {
-      // If valid ObjectId, try both _id and item_code
-      query.$or = [{ _id: req.params.id }, { item_code: req.params.id }];
-    } else {
-      // If not valid ObjectId, it must be an item_code
-      query.item_code = req.params.id;
-    }
-
-    const item = await PharmacyInventory.findOne(query).lean();
-    if (!item) {
-      return res.status(404).json({ error: "Item not found" });
-    }
-    const populatedItem = await populateMasterMedicine(item);
-    res.json(populatedItem);
-  } catch (error) {
-    res.status(500).json({ error: "Failed to fetch item" });
-  }
-});
 
 // Create new pharmacy inventory item
 router.post("/", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
+    // The form sends "" for a medicine that is not in the master list.
+    if (!req.body.medicineId) delete req.body.medicineId;
     let medicineId = req.body.medicineId;
     let masterMedicine = null;
 
@@ -340,6 +345,20 @@ router.post("/", async (req, res) => {
 });
 
 // Update pharmacy inventory item
+// Deduct sold units from named batches (never replaces the batch list)
+router.post("/deduct", async (req, res) => {
+  try {
+    const items = await deductStock(
+      req.tenantDb.model("PharmacyInventory"),
+      (await stockScope(req)).filter,
+      req.body?.items,
+    );
+    res.json({ items });
+  } catch (error) {
+    res.status(error.status || 500).json({ message: error.message });
+  }
+});
+
 router.put("/:id", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
@@ -363,8 +382,26 @@ router.put("/:id", async (req, res) => {
     const updateData = { ...req.body };
     delete updateData.medicineId;
 
+    const problem = stockProblem(updateData);
+    if (problem) return res.status(400).json({ error: problem });
+    if (updateData.batches !== undefined || updateData.quantity !== undefined) {
+      const current = await PharmacyInventory.findOne(applyBranchFilter(req, query)).lean();
+      if (!current) return res.status(404).json({ error: "Item not found" });
+      if (updateData.batches === undefined) {
+        updateData.batches = withQuantity(current.batches, Number(updateData.quantity));
+      } else {
+        // A list that was not fully loaded must not erase stock on the shelf.
+        const sent = new Set((updateData.batches || []).map((b) => String(b?.batch_no || "")));
+        const lost = (current.batches || []).find((b) => Number(b.quantity) > 0 && !sent.has(String(b.batch_no || "")));
+        if (lost) {
+          return res.status(409).json({ error: `Batch ${lost.batch_no || "without a number"} still has stock. Reload and try again.` });
+        }
+      }
+    }
+    delete updateData.quantity;
+
     const updatedItem = await PharmacyInventory.findOneAndUpdate(
-      query,
+      applyBranchFilter(req, query),
       updateData,
       { new: true }
     ).lean();
@@ -374,7 +411,7 @@ router.put("/:id", async (req, res) => {
     }
 
     const populatedItem = await populateMasterMedicine(updatedItem);
-    res.json(populatedItem);
+    res.json({ ...populatedItem, quantity: totalQuantity(populatedItem.batches) });
   } catch (error) {
     console.error("Update error:", error);
     res
@@ -387,13 +424,22 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    const deletedItem = await PharmacyInventory.findByIdAndDelete({
-      _id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!deletedItem) {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(404).json({ error: "Item not found" });
     }
+    const filter = applyBranchFilter(req, { _id: req.params.id, hospitalId: req.hospitalId });
+    const item = await PharmacyInventory.findOne(filter).lean();
+    if (!item) {
+      return res.status(404).json({ error: "Item not found" });
+    }
+    // Deleting would lose the stock with no record of where it went.
+    const left = totalQuantity(item.batches);
+    if (left > 0) {
+      return res.status(409).json({
+        error: `${left} units are still in stock. Transfer or correct the stock to zero first.`,
+      });
+    }
+    await PharmacyInventory.findOneAndDelete(filter);
 
     res.json({ message: "Item deleted successfully" });
   } catch (error) {
@@ -469,16 +515,21 @@ router.get("/low-stock", async (req, res) => {
 router.put("/:id/quantity", async (req, res) => {
   try {
     const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
-    const { quantity } = req.body;
-    const updatedItem = await PharmacyInventory.findByIdAndUpdate(
-      { _id: req.params.id, hospitalId: req.hospitalId },
-      { quantity },
-      { new: true }
-    );
-    if (!updatedItem) {
+    const quantity = Number(req.body?.quantity);
+    if (!Number.isFinite(quantity) || quantity < 0) {
+      return res.status(400).json({ error: "Quantity must be zero or more" });
+    }
+    const item = await PharmacyInventory.findOne({
+      ...byIdOr("item_code", req.params.id, req.hospitalId),
+      ...(await stockScope(req)).filter,
+    });
+    if (!item) {
       return res.status(404).json({ error: "Item not found" });
     }
-    res.json(updatedItem);
+    item.batches = withQuantity(item.batches, quantity);
+    item.markModified("batches");
+    await item.save();
+    res.json({ ...item.toObject(), quantity: totalQuantity(item.batches) });
   } catch (error) {
     res.status(500).json({ error: "Failed to update quantity" });
   }
@@ -622,6 +673,40 @@ router.post("/ai-invoice-scan", uploadMemory.single("invoice"), async (req, res)
     res.status(500).json({
       message: error.message || "Failed to scan pharmacy invoice",
     });
+  }
+});
+
+// Get pharmacy inventory item by ID
+router.get("/:id", async (req, res) => {
+  try {
+    const PharmacyInventory = req.tenantDb.model("PharmacyInventory");
+    // Check if id is a valid ObjectId
+    const isValidObjectId = mongoose.Types.ObjectId.isValid(req.params.id);
+
+    // Build query - only use _id if it's a valid ObjectId
+    const query = {
+      hospitalId: req.hospitalId,
+    };
+
+    if (isValidObjectId) {
+      // If valid ObjectId, try both _id and item_code
+      query.$or = [{ _id: req.params.id }, { item_code: req.params.id }];
+    } else {
+      // If not valid ObjectId, it must be an item_code
+      query.item_code = req.params.id;
+    }
+
+    // The same medicine can be in several branches: this branch's own, and on "All branches" Main's first.
+    const item =
+      (await PharmacyInventory.findOne({ ...query, ...(await stockScope(req)).filter }).lean()) ||
+      (hasBranch(req) ? null : await PharmacyInventory.findOne(query).lean());
+    if (!item) {
+      return res.status(404).json({ error: "Item not found" });
+    }
+    const populatedItem = await populateMasterMedicine(item);
+    res.json(populatedItem);
+  } catch (error) {
+    res.status(500).json({ error: "Failed to fetch item" });
   }
 });
 

@@ -1,4 +1,7 @@
+const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
+const { hospitalForBranch, stayBranch } = require("../utils/hospitalDetails");
+const { canSign } = require("../utils/recordAccess");
 const mongoose = require("mongoose");
 const { resolveAdmissionId } = require("../utils/summaryAdmission");
 const router = express.Router();
@@ -145,13 +148,21 @@ function getModels(req) {
   };
 }
 
-function sanitizeSummaryHtml(html) {
-  if (!html || typeof html !== "string") return "";
-  return html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, "")
-    .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, "")
-    .replace(/javascript:/gi, "");
+/** True when a save carries nothing that differs from what is stored. */
+function sameContent(existing, payload) {
+  const ignore = new Set(["hospitalId", "UMRNo", "admissionId", "savedBy", "dischargeSummaryStatus", "dischargeSummaryMeta", "lastSavedAt"]);
+  const plain = (value) => JSON.stringify(value ?? null);
+  return Object.entries(payload).every(
+    ([key, value]) => ignore.has(key) || value === undefined || plain(existing[key]) === plain(value),
+  );
+}
+
+/** A screen that sends no version may add entries but not drop them. */
+function dropsEntries(existing, payload) {
+  return ["dischargeMedications", "repeatLabs", "procedures", "summarySections"].some((key) => {
+    if (payload[key] === undefined || !Array.isArray(existing?.[key])) return false;
+    return payload[key].length < existing[key].length;
+  });
 }
 
 function buildPublicHospital(hospital) {
@@ -172,6 +183,15 @@ function buildPublicHospital(hospital) {
  * Registered before tenant auth so patients can open the WhatsApp link.
  * GET /api/discharge-draft/public/:token
  */
+function hasClinicalText(summary) {
+  return Boolean(
+    String(summary?.finalDiagnosis || "").trim() ||
+      String(summary?.summary || "").trim() ||
+      summary?.summarySections?.length ||
+      summary?.dischargeMedications?.length,
+  );
+}
+
 router.get("/public/:token", async (req, res) => {
   try {
     let decoded;
@@ -204,8 +224,8 @@ router.get("/public/:token", async (req, res) => {
     const draft = await DischargeSummary.findOne(query)
       .sort({ updatedAt: -1 })
       .lean();
-    const summaryHtml = sanitizeSummaryHtml(draft?.summary || "");
-    if (!draft || !summaryHtml.trim()) {
+    const summaryHtml = safeHtml(draft?.summary || "");
+    if (!draft || !summaryHtml.trim() || dischargeStatusOf(draft) !== "approved") {
       return res.status(404).json({ message: "Discharge summary not found." });
     }
 
@@ -220,7 +240,7 @@ router.get("/public/:token", async (req, res) => {
     const approvedBy = draft.dischargeSummaryMeta?.approvedBy?.name || "";
 
     return res.json({
-      hospital: buildPublicHospital(hospital),
+      hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, await stayBranch(connection, draft))),
       patient: {
         name: patient?.name || "Patient",
         age: patient?.age || "",
@@ -473,16 +493,34 @@ router.post("/:umrNo", async (req, res) => {
         });
       }
       if (requested === "approved") {
+        if (!canSign(req)) {
+          return res.status(403).json({
+            success: false,
+            error: "Only a doctor can sign a discharge summary.",
+          });
+        }
+        // The signer is whoever is signed in, never a name the client sends.
+        const signer = await req.tenantDb
+          .model("Staff")
+          .findOne({ _id: req.user.id })
+          .select("name regNo registrationNumber")
+          .lean();
         const meta = { ...(payload.dischargeSummaryMeta || {}) };
         meta.status = "approved";
         meta.approvedBy = {
           ...(meta.approvedBy || {}),
+          name: signer?.name || "",
+          regNo: signer?.regNo || signer?.registrationNumber || "",
           userId: String(req.user?.id || req.user?._id || ""),
           timestamp: new Date().toISOString(),
         };
         payload.dischargeSummaryMeta = meta;
       }
     } else if (fromStatus === "approved") {
+      // Saving the signed text again (before sending it) changes nothing.
+      if (sameContent(existing, payload)) {
+        return res.json({ success: true, draft: existing });
+      }
       return res.status(409).json({
         success: false,
         code: "SUMMARY_SIGNED",
@@ -501,7 +539,35 @@ router.post("/:umrNo", async (req, res) => {
       LEGACY_DRAFT_FIELDS.map((field) => [field, ""]),
     );
 
+    delete payload.signedVersions;
+    const conflict = {
+      success: false,
+      code: "SUMMARY_CHANGED",
+      error:
+        "This discharge summary was changed elsewhere. Reload it before saving.",
+    };
+    // The version the sender loaded; "" means they saw no saved summary.
+    const seen = req.body.baseUpdatedAt ?? req.body.updatedAt;
+    if (existing && seen !== undefined) {
+      if (String(seen) !== new Date(existing.updatedAt).toISOString()) {
+        return res.status(409).json(conflict);
+      }
+    } else if (
+      existing &&
+      (dropsEntries(existing, payload) ||
+        (hasClinicalText(existing) && !hasClinicalText(payload)))
+    ) {
+      // An unversioned blank save comes from a screen that never loaded it.
+      return res.status(409).json(conflict);
+    }
     const update = { $set: payload, $unset: unset };
+    if (fromStatus === "approved") {
+      // Revising keeps the signed text exactly as it was signed.
+      const { signedVersions: _earlier, ...signed } = existing;
+      update.$push = {
+        signedVersions: { ...signed, revisedAt: new Date().toISOString() },
+      };
+    }
     const options = {
       new: true,
       upsert: true,
@@ -511,9 +577,14 @@ router.post("/:umrNo", async (req, res) => {
       // lets this update remove them from documents saved before the change.
       strict: false,
     };
+    // Write only onto the version read above, so a signature cannot be undone.
+    const target = existing?.updatedAt
+      ? { ...filter, _id: existing._id, updatedAt: existing.updatedAt }
+      : filter;
+    if (existing?.updatedAt) options.upsert = false;
     let draft;
     try {
-      draft = await DischargeSummary.findOneAndUpdate(filter, update, options);
+      draft = await DischargeSummary.findOneAndUpdate(target, update, options);
     } catch (error) {
       if (error?.code !== 11000) throw error;
       // A concurrent save created the row first; update it instead.
@@ -522,6 +593,8 @@ router.post("/:umrNo", async (req, res) => {
         upsert: false,
       });
     }
+
+    if (!draft) return res.status(409).json(conflict);
 
     return res.json({ success: true, draft });
   } catch (error) {
@@ -635,6 +708,12 @@ router.post("/:umrNo/send-whatsapp", async (req, res) => {
     if (!draft?.summary || !String(draft.summary).trim()) {
       return res.status(400).json({
         message: "Save the discharge summary before sending it on WhatsApp.",
+      });
+    }
+
+    if (dischargeStatusOf(draft) !== "approved") {
+      return res.status(400).json({
+        message: "A doctor must sign the discharge summary before it is sent.",
       });
     }
 

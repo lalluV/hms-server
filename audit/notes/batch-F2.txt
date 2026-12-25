@@ -1,0 +1,5 @@
+831	hms/src/Pages/DoctorApp/DischargeAiWriteSection.jsx
+846	hms/src/Pages/DoctorApp/DischargeHospitalStayStep.jsx
+5453	hms/src/Pages/DoctorApp/DischargeSummaryScreen.jsx
+1488	hms/src/Pages/DoctorApp/EmergencyAssessmentForm.jsx
+3034	hms/src/Pages/DoctorApp/PatientRecordScreen.jsx

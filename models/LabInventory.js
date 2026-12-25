@@ -23,6 +23,9 @@ const labInventorySchema = new mongoose.Schema(
     manufacturer: { type: String },
     type: { type: String },
     unit: { type: String },
+    hsn_code: { type: String },
+    /** Warn when fewer than this are left. */
+    reorderLevel: { type: Number, default: 0 },
     // Hospital-specific inventory data
     active: { type: Boolean, default: true },
     batches: [mongoose.Schema.Types.Mixed], // Batches contain mrp, rate, purchase_price, etc.

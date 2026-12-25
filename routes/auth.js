@@ -28,6 +28,9 @@ const {
 } = require("../services/entitlementsService");
 const { hasPermission, normalizeRole } = require("../config/rolePermissions");
 const { writeAuditLog } = require("../utils/auditLog");
+const { diffRecords } = require("../utils/activityDiff");
+const { recordActivity } = require("../middleware/activityLogger");
+const { checkHospitalDetails, hospitalProfile, PROFILE_FIELDS } = require("../utils/hospitalDetails");
 const {
   extractSubdomain,
   requireSubdomain,
@@ -38,6 +41,7 @@ const { createRateLimiter } = require("../middleware/rateLimiter");
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 25,
+  skipSuccessfulRequests: true,
   message: { message: "Too many authentication attempts. Please try again in 15 minutes." },
 });
 
@@ -45,13 +49,14 @@ const authLimiter = createRateLimiter({
 const accountLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
+  skipSuccessfulRequests: true,
   keyGenerator: (req) =>
     `acct:${req.hospitalCode || "-"}:${String(req.body?.userId || "").toLowerCase().slice(0, 100)}`,
   message: { message: "Too many failed attempts for this account. Please try again in 15 minutes." },
 });
 
 const BCRYPT_ROUNDS = Number(process.env.BCRYPT_ROUNDS || 12);
-const MIN_PASSWORD_LENGTH = 8;
+const { MIN_PASSWORD_LENGTH, findByLogin } = require("../utils/staffDetails");
 // Equalises response time when the user does not exist (prevents user enumeration).
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
 
@@ -201,7 +206,12 @@ router.post("/register-hospital", authLimiter, async (req, res) => {
     // Create Staff user as SuperAdmin
     let staff;
     try {
-      staff = new Staff({
+      // Login looks in the hospital's own (shared) database, so the account
+      // has to be created there.
+      const tenantStaff = (
+        await resolveTenantConnection(hospital._id.toString())
+      ).model("Staff");
+      staff = new tenantStaff({
         id: staffId,
         userId: finalStaffUserId,
         password: hashedPassword,
@@ -356,7 +366,13 @@ router.post("/login", authLimiter, extractSubdomain, requireSubdomain, accountLi
     let staff = null;
     try {
       const StaffModel = tenantConnection.model("Staff");
-      staff = await StaffModel.findOne({ userId }).select("+password");
+      // The same login ID may exist in another hospital of the shared database.
+      const own = { hospitalId: hospital._id };
+      staff = await findByLogin(
+        StaffModel,
+        hospital.tenancyMode === "shared" ? own : { $or: [own, { hospitalId: null }] },
+        userId,
+      );
     } catch (error) {
       console.error(
         `Error searching for staff in hospital ${hospital._id}:`,
@@ -553,6 +569,32 @@ router.get("/me", auth, async (req, res) => {
   }
 });
 
+const isOwnerRole = (type) => ["SuperAdmin", "Admin"].includes(normalizeRole(type));
+
+/** One line in the activity log for each kind of change to the hospital's details. */
+async function logHospitalChange(req, before, after) {
+  try {
+    const log = { user: req.user, hospitalId: req.user.hospitalId, tenantDb: await resolveTenantConnection(req.user.hospitalId) };
+    const own = (doc) => {
+      const { logoUrl, settings = {}, name, address, city, state, zipCode, phone, email, website } = doc;
+      const { gstNumber, pharmacyGstNumber, panNumber, drugLicenseNumber, labLicenseNumber, receiptFooterNote, labApproval } = settings;
+      return {
+        name, address, city, state, zipCode, phone, email, website, logo: logoUrl ? `Picture ${String(logoUrl).split("/").pop()}` : "",
+        gstNumber, pharmacyGstNumber, panNumber, drugLicenseNumber, labLicenseNumber, receiptFooterNote, labReportsNeedApproval: Boolean(labApproval),
+      };
+    };
+    const { changes } = diffRecords(own(before), own(after));
+    if (changes.length) await recordActivity(log, { area: "Hospital details", action: "Changed", recordId: "hospital", changes });
+    if (before.productMode !== after.productMode) {
+      await recordActivity(log, { area: "Hospital details", action: after.productMode === "clinical" ? "Billing turned off" : "Billing turned on", recordId: "hospital" });
+    }
+    const print = (doc) => JSON.stringify(doc.settings?.billPrintSettings || {});
+    if (print(before) !== print(after)) await recordActivity(log, { area: "Hospital details", action: "Print settings changed", recordId: "hospital" });
+  } catch (error) {
+    console.error("hospital change log failed:", error.message);
+  }
+}
+
 // @route   GET api/auth/hospital-profile
 // @desc    Branding profile for printable bills/receipts (JWT)
 // @access  Private
@@ -564,13 +606,11 @@ router.get("/hospital-profile", auth, async (req, res) => {
         .status(400)
         .json({ message: "Hospital ID not found in token" });
     }
-    const hospital = await Hospital.findById(hospitalId).select(
-      "name code address city state zipCode phone email website logoUrl settings productMode",
-    );
+    const hospital = await Hospital.findById(hospitalId).select(PROFILE_FIELDS);
     if (!hospital) {
       return res.status(404).json({ message: "Hospital not found" });
     }
-    res.json(hospital.toObject());
+    res.json(hospitalProfile(hospital, { isAdmin: isOwnerRole(req.user.type) }));
   } catch (err) {
     console.error("hospital-profile error:", err.message);
     res.status(500).json({ message: "Server error" });
@@ -582,8 +622,7 @@ router.get("/hospital-profile", auth, async (req, res) => {
 // @access  Private
 router.put("/hospital-profile", auth, async (req, res) => {
   try {
-    const role = normalizeRole(req.user.type);
-    if (role !== "SuperAdmin" && role !== "Admin") {
+    if (!isOwnerRole(req.user.type)) {
       return res.status(403).json({
         message: "Only Super Admin or Admin can update hospital branding.",
       });
@@ -601,71 +640,17 @@ router.put("/hospital-profile", auth, async (req, res) => {
       return res.status(404).json({ message: "Hospital not found" });
     }
 
-    const rootFields = [
-      "name",
-      "address",
-      "city",
-      "state",
-      "zipCode",
-      "phone",
-      "email",
-      "website",
-      "logoUrl",
-    ];
-    if (req.body.productMode !== undefined) {
-      const mode = String(req.body.productMode || "").toLowerCase();
-      if (mode !== "full" && mode !== "clinical") {
-        return res
-          .status(400)
-          .json({ message: "productMode must be full or clinical." });
-      }
-      hospital.productMode = mode;
-    }
-    for (const key of rootFields) {
-      if (req.body[key] !== undefined) {
-        hospital[key] = req.body[key];
-      }
-    }
+    const { root, settings, errors, message } = checkHospitalDetails(req.body || {}, hospital);
+    if (message) return res.status(400).json({ message, errors });
 
-    const settingFields = [
-      "gstNumber",
-      "pharmacyGstNumber",
-      "panNumber",
-      "drugLicenseNumber",
-      "labLicenseNumber",
-      "receiptFooterNote",
-      "currency",
-      "timezone",
-      "dateFormat",
-      "billPrintSettings",
-      "proCommission",
-    ];
-    const incomingBillPrint = req.body.settings?.billPrintSettings;
-    if (
-      incomingBillPrint !== undefined &&
-      (incomingBillPrint === null ||
-        typeof incomingBillPrint !== "object" ||
-        Array.isArray(incomingBillPrint))
-    ) {
-      return res
-        .status(400)
-        .json({ message: "billPrintSettings must be an object." });
-    }
-
-    if (req.body.settings && typeof req.body.settings === "object") {
-      hospital.settings = hospital.settings || {};
-      for (const key of settingFields) {
-        if (req.body.settings[key] !== undefined) {
-          hospital.settings[key] = req.body.settings[key];
-        }
-      }
-      hospital.markModified("settings");
-    }
-
+    const before = hospital.toObject();
+    hospital.set(root);
+    for (const [key, value] of Object.entries(settings)) hospital.set(`settings.${key}`, value);
     await hospital.save();
     require("../middleware/entitlements").invalidateHospitalCache(hospitalId);
+    await logHospitalChange(req, before, hospital.toObject());
 
-    res.json(hospital.toObject());
+    res.json(hospitalProfile(hospital, { isAdmin: true }));
   } catch (err) {
     console.error("hospital-profile update error:", err.message);
     res.status(500).json({ message: "Server error" });
@@ -697,6 +682,8 @@ router.get("/entitlements", auth, async (req, res) => {
 // @route   PUT api/auth/change-password
 // @desc    Change password for the currently logged-in staff user
 // @access  Private
+const decodedIat = (req) => Number(req.tokenIssuedAt) || 0;
+
 router.put("/change-password", auth, async (req, res) => {
   try {
     if (!hasPermission(req.user.type, "self.password.change")) {
@@ -748,7 +735,12 @@ router.put("/change-password", auth, async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     await StaffModel.findByIdAndUpdate(req.user.id, {
-      $set: { password: hashedPassword },
+      // Every other session ends; the one making the change carries on.
+      $set: {
+        password: hashedPassword,
+        passwordChangedAt: new Date(),
+        passwordKeepIat: decodedIat(req),
+      },
       $unset: { loginPassword: 1 },
     });
 
@@ -756,6 +748,7 @@ router.put("/change-password", auth, async (req, res) => {
       {
         user: req.user,
         hospitalId,
+        tenantDb: tenantConnection,
         actor: {
           id: req.user.id,
           userId: req.user.userId,

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchPricePlugin } = require("../utils/branchPrices");
 
 const diagnosticSchema = new mongoose.Schema(
   {
@@ -35,6 +36,8 @@ const diagnosticSchema = new mongoose.Schema(
      */
     parameters: [mongoose.Schema.Types.Mixed],
     testInstructions: [String],
+    /** Lab stock used up each time this test is done. */
+    reagents: [{ _id: false, item_code: String, name: String, quantity: Number }],
     active: { type: Boolean, default: true },
     isCustom: {
       type: Boolean,
@@ -55,5 +58,8 @@ const diagnosticSchema = new mongoose.Schema(
 // Compound index for faster queries
 diagnosticSchema.index({ hospitalId: 1, diagnosticId: 1 });
 diagnosticSchema.index({ hospitalId: 1, active: 1 });
+
+// Every branch has its own price and its own list.
+diagnosticSchema.plugin(branchPricePlugin, { fields: ["price", "mrp"], canLeaveList: true });
 
 module.exports = mongoose.model("Diagnostic", diagnosticSchema);

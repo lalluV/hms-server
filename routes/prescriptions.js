@@ -1,9 +1,15 @@
+const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
+const { hospitalForBranch, stayBranch } = require("../utils/hospitalDetails");
+const { visitEditRefusal, isAdmin } = require("../utils/recordAccess");
 const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
 const mongoose = require("mongoose");
+const { isStaleChart } = require("../utils/staleChart");
 const router = express.Router();
+const { acrossBranches } = require("../utils/tenantContext");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
 const { localYmd } = require("../utils/localDate");
+const { acquireKeyLock } = require("../utils/keyLock");
 const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
 const Hospital = require("../models/Hospital");
 const {
@@ -16,6 +22,9 @@ const {
 } = require("../utils/whatsappCloud");
 const { isClinicalMode } = require("../utils/clinicalMode");
 const { buildPublicViewUrl } = require("../utils/publicLinks");
+const { escapeRegex } = require("../utils/text");
+const { patientSearchQuery } = require("../utils/patientDetails");
+const { referralOnEntry } = require("../services/referralService");
 const {
   normalizeId,
   assertPrescriptionIdAvailable,
@@ -174,15 +183,6 @@ function buildPublicPatient(patient) {
   };
 }
 
-function sanitizeSummaryHtml(html) {
-  if (!html || typeof html !== "string") return "";
-  return html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, "")
-    .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, "")
-    .replace(/javascript:/gi, "");
-}
-
 async function buildPublicDischargeSummary(
   connection,
   { hospitalId, hospitalObjectId, umrNo, admissionId },
@@ -197,7 +197,7 @@ async function buildPublicDischargeSummary(
   const draft = await DischargeSummary.findOne(query)
     .sort({ updatedAt: -1 })
     .lean();
-  const summaryHtml = sanitizeSummaryHtml(draft?.summary || "");
+  const summaryHtml = safeHtml(draft?.summary || "");
   if (!draft || !summaryHtml.trim()) return null;
 
   const patient = await Patient.findOne({
@@ -217,7 +217,7 @@ async function buildPublicDischargeSummary(
 
   return {
     documentType: "dischargeSummary",
-    hospital: buildPublicHospital(hospital),
+    hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, await stayBranch(connection, draft))),
     doctor: doctorName ? { name: doctorName } : null,
     patient: {
       name: patient?.name || "Patient",
@@ -405,7 +405,7 @@ router.get("/public/:token", async (req, res) => {
 
     const doctorPromise = prescription.doctorId
       ? Staff.findOne(
-          { id: prescription.doctorId },
+          { id: prescription.doctorId, hospitalId: hospitalObjectId },
           {
             name: 1,
             qualification: 1,
@@ -423,7 +423,8 @@ router.get("/public/:token", async (req, res) => {
       .lean();
 
     const Stamp = connection.model("Stamp");
-    const stampsPromise = Stamp.find({ isActive: true })
+    const stampsPromise = Stamp.find({ hospitalId: hospitalObjectId, isActive: true })
+      .sort({ createdAt: -1 })
       .lean()
       .catch(() => []);
 
@@ -459,7 +460,7 @@ router.get("/public/:token", async (req, res) => {
       activeStamps.find((s) => s.category === "hospital") || null;
 
     return res.json({
-      hospital: buildPublicHospital(hospital),
+      hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, prescription.branchId)),
       doctor,
       patient: buildPublicPatient(patientDoc),
       prescription: buildPublicPrescription(prescription),
@@ -493,6 +494,33 @@ function buildDateStringRange(fromDate, toDate) {
   // Covers both "yyyy-MM-dd" and full ISO timestamps for the end day
   if (end) range.$lte = `${end}T23:59:59.999Z`;
   return range;
+}
+
+/**
+ * Token of each visit: its place among that doctor's visits of the day, in the
+ * order patients arrived, so a later arrival never changes an earlier token.
+ */
+async function visitTokens(Prescription, req, visits) {
+  const dayOf = (rx) => String(rx.date || "").slice(0, 10);
+  const days = [...new Set(visits.map(dayOf).filter(Boolean))].sort();
+  const tokens = new Map();
+  if (!days.length) return tokens;
+  const all = await Prescription.find({
+    hospitalId: req.hospitalId,
+    ...(hasBranch(req) ? branchFilter(req) : {}),
+    doctorId: { $in: [...new Set(visits.map((rx) => rx.doctorId))] },
+    date: buildDateStringRange(days[0], days.at(-1)),
+  })
+    .select("doctorId date")
+    .sort({ createdAt: 1, _id: 1 })
+    .lean();
+  const reached = new Map();
+  for (const rx of all) {
+    const key = `${rx.doctorId}:${dayOf(rx)}`;
+    reached.set(key, (reached.get(key) || 0) + 1);
+    tokens.set(String(rx._id), reached.get(key));
+  }
+  return tokens;
 }
 
 function enrichQueueRow(rx, patientMap) {
@@ -541,10 +569,11 @@ router.get("/queue", async (req, res) => {
     } = req.query;
 
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+    const limitNum = Math.min(500, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (pageNum - 1) * limitNum;
 
-    const andConditions = [{ hospitalId: req.hospitalId }];
+    // A visit whose bill was cancelled before the doctor saw the patient is left out.
+    const andConditions = [{ hospitalId: req.hospitalId, queueRemovedAt: null }];
     if (hasBranch(req)) andConditions.push(branchFilter(req));
 
     const dateRange = buildDateStringRange(fromDate, toDate);
@@ -562,14 +591,10 @@ router.get("/queue", async (req, res) => {
     }
 
     if (search && String(search).trim().length >= 2) {
-      const term = String(search).trim();
+      const term = escapeRegex(String(search).trim());
       const patientMatches = await Patient.find({
         hospitalId: req.hospitalId,
-        $or: [
-          { UMRNo: { $regex: term, $options: "i" } },
-          { name: { $regex: term, $options: "i" } },
-          { phone: { $regex: term, $options: "i" } },
-        ],
+        ...patientSearchQuery(String(search)),
       })
         .select("_id UMRNo")
         .lean();
@@ -634,7 +659,11 @@ router.get("/queue", async (req, res) => {
       if (p.UMRNo) patientMap.set(String(p.UMRNo), p);
     }
 
-    const rows = prescriptions.map((rx) => enrichQueueRow(rx, patientMap));
+    const tokens = await visitTokens(Prescription, req, prescriptions);
+    const rows = prescriptions.map((rx) => ({
+      ...enrichQueueRow(rx, patientMap),
+      tokenNumber: tokens.get(String(rx._id)),
+    }));
 
     res.json({
       visits: rows,
@@ -698,9 +727,15 @@ router.post("/check-in", async (req, res) => {
     let resolvedDoctorName = consultantDoctor || doctorName || "";
 
     if (isDoctorRole(req) && !resolvedDoctorId) {
+      const me = await req.tenantDb
+        .model("Staff")
+        .findById(req.user?.id)
+        .select("id name")
+        .lean()
+        .catch(() => null);
       const ids = await resolveRequestDoctorIds(req);
-      resolvedDoctorId = ids[0] || req.user?.id || "";
-      resolvedDoctorName = resolvedDoctorName || req.user?.name || "";
+      resolvedDoctorId = me?.id || ids[0] || req.user?.id || "";
+      resolvedDoctorName = resolvedDoctorName || me?.name || req.user?.name || "";
     }
 
     if (!resolvedDoctorId) {
@@ -735,6 +770,11 @@ router.post("/check-in", async (req, res) => {
           .lean();
 
         if (existing) {
+          if (existing.queueRemovedAt) {
+            // Came back after the bill was cancelled: the same visit, back in the queue.
+            await Prescription.updateOne({ _id: existing._id }, { $set: { queueRemovedAt: null } });
+            existing.queueRemovedAt = null;
+          }
           return res.json({
             message: "Today's visit already exists",
             created: false,
@@ -766,6 +806,9 @@ router.post("/check-in", async (req, res) => {
           .lean();
 
         if (pastPrescription) {
+          pastSymptoms = pastPrescription.symptoms || "";
+          pastProvisionalDiagnosis =
+            pastPrescription.provisionalDiagnosis || "";
           if (
             Array.isArray(pastPrescription.medicineData) &&
             pastPrescription.medicineData.length > 0
@@ -841,9 +884,6 @@ router.post("/check-in", async (req, res) => {
             }
           }
 
-          pastSymptoms = pastPrescription.symptoms || "";
-          pastProvisionalDiagnosis =
-            pastPrescription.provisionalDiagnosis || "";
           pastWeight = pastPrescription.weight || "";
           pastHeight = pastPrescription.height || "";
         }
@@ -1093,10 +1133,6 @@ router.post("/", async (req, res) => {
       coPayType,
       coverage,
       expiry_date,
-      commissionEarnerType,
-      commissionEarnerId,
-      commissionEarnerName,
-      commissionRates,
     } = req.body;
 
     if (!doctorId) {
@@ -1174,10 +1210,7 @@ router.post("/", async (req, res) => {
       coPayType: coPayType || "percentage",
       coverage: coverage || "",
       expiry_date: expiry_date || "",
-      commissionEarnerType,
-      commissionEarnerId,
-      commissionEarnerName,
-      commissionRates,
+      ...(await referralOnEntry(req.tenantDb, req.hospitalId, req.body, patient.UMRNo)),
       pharmacyStatus: "pending",
     });
     await prescriptionDoc.save();
@@ -1188,23 +1221,6 @@ router.post("/", async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 });
-
-const keyLocks = new Map();
-/** Serialize work per key within this process. Resolves to a release function. */
-async function acquireKeyLock(key) {
-  const prev = keyLocks.get(key) || Promise.resolve();
-  let release;
-  const current = new Promise((resolve) => {
-    release = resolve;
-  });
-  const tail = prev.then(() => current);
-  keyLocks.set(key, tail);
-  await prev;
-  return () => {
-    release();
-    if (keyLocks.get(key) === tail) keyLocks.delete(key);
-  };
-}
 
 const normLineName = (value) =>
   String(value || "")
@@ -1217,8 +1233,15 @@ const testLineKey = (line) =>
   normLineName(line?.test_name || line?.name || line?.description);
 
 function keepBilledFlags(incoming, stored, keyOf, flags) {
+  const sameLine = (a, b) =>
+    Boolean(
+      (a?._id && b?._id && String(a._id) === String(b._id)) ||
+        (a?.id && b?.id && a.id === b.id && keyOf(a) === keyOf(b)) ||
+        (a?.time && b?.time && a.time === b.time && keyOf(a) === keyOf(b)),
+    );
+  const rows = Array.isArray(stored) ? stored : [];
   const billedByKey = new Map();
-  for (const line of Array.isArray(stored) ? stored : []) {
+  for (const line of rows) {
     const key = keyOf(line);
     if (!key) continue;
     const prev = billedByKey.get(key) || {};
@@ -1226,13 +1249,79 @@ function keepBilledFlags(incoming, stored, keyOf, flags) {
     billedByKey.set(key, prev);
   }
   return incoming.map((line) => {
-    const kept = billedByKey.get(keyOf(line));
+    // A line that can be told apart takes only its own marks; an unmarked
+    // second line of the same medicine is a new, unbilled order.
+    const own = rows.find((old) => sameLine(old, line));
+    const identified = line?._id || line?.time || line?.id;
+    const repeats =
+      incoming.filter((other) => keyOf(other) === keyOf(line)).length >
+      rows.filter((old) => keyOf(old) === keyOf(line)).length;
+    const kept = own
+      ? own
+      : identified && repeats
+        ? null
+        : billedByKey.get(keyOf(line));
     if (!kept || !line || typeof line !== "object") return line;
     const next = { ...line };
     for (const flag of flags) if (kept[flag]) next[flag] = true;
     return next;
   });
 }
+
+/**
+ * POST /api/prescriptions/:id/billed   { kind: "pharmacy" | "lab", lines: [{ index, name }] }
+ * Marks lines of a visit as billed, and nothing else. A prescription written in one
+ * branch may be sold in another, so this alone reaches a visit of any branch:
+ * unmarked, the same medicines could be sold again.
+ */
+router.post("/:id/billed", async (req, res) => {
+  try {
+    const kinds = {
+      pharmacy: ["medicineData", "pharmacyBilled", medicineLineKey],
+      lab: ["diagnosticData", "labBilled", testLineKey],
+    };
+    const [field, flag, keyOf] = kinds[req.body?.kind] || [];
+    const lines = Array.isArray(req.body?.lines) ? req.body.lines.slice(0, 200) : [];
+    if (!field || !lines.length) {
+      return res.status(400).json({ message: "Choose the billed items." });
+    }
+
+    const Prescription = req.tenantDb.model("Prescription");
+    const query = { hospitalId: req.hospitalId, prescriptionId: String(req.params.id || "").trim() };
+
+    // Someone may save the visit at the same moment: read again and mark what is there now.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const visit = await acrossBranches(() =>
+        Prescription.findOne(query).select(`${field} updatedAt`).lean());
+      if (!visit) return res.status(404).json({ message: "Prescription not found" });
+
+      const stored = visit[field] || [];
+      const marks = {};
+      for (const line of lines) {
+        const key = normLineName(line?.name);
+        if (!key) continue;
+        const at = Number.isInteger(line.index) ? line.index : -1;
+        const index = stored[at] && keyOf(stored[at]) === key
+          ? at
+          : stored.findIndex((row, i) => keyOf(row) === key && !row[flag] && !marks[`${field}.${i}.${flag}`]);
+        if (index >= 0 && !stored[index][flag]) marks[`${field}.${index}.${flag}`] = true;
+      }
+      const marked = Object.keys(marks).length;
+      if (!marked) return res.json({ marked: 0 });
+
+      const saved = await acrossBranches(() =>
+        Prescription.updateOne(
+          visit.updatedAt ? { ...query, updatedAt: visit.updatedAt } : query,
+          { $set: marks },
+        ).exec());
+      if (saved.matchedCount) return res.json({ marked });
+    }
+    return res.status(409).json({ message: "This visit is being changed. Try again." });
+  } catch (error) {
+    console.error("Error marking prescription billed:", error);
+    res.status(500).json({ message: "Could not mark the prescription as billed." });
+  }
+});
 
 /**
  * PUT /api/prescriptions/:id
@@ -1253,6 +1342,40 @@ router.put("/:id", async (req, res) => {
       : { $or: orConditions };
 
     const body = { ...(req.body || {}) };
+    const base = body.base;
+    delete body.base;
+
+    const visit = await Prescription.findOne(query).lean();
+    if (visit) {
+      const refusal = await visitEditRefusal(req, visit, body);
+      if (refusal) {
+        return res.status(refusal.status).json({ message: refusal.message });
+      }
+    }
+
+    // Refuse to replace entries the sender never saw.
+    const chartKeys = [
+      "medicineData",
+      "diagnosticData",
+      "doctorNotes",
+      "vitals",
+    ].filter((key) => body[key] !== undefined);
+    let versionMatch = {};
+    if (chartKeys.length) {
+      const stored = await Prescription.findOne(query).lean();
+      if (
+        stored &&
+        chartKeys.some((key) =>
+          isStaleChart(stored[key], body[key], base?.[key]),
+        )
+      ) {
+        return res.status(409).json({
+          message:
+            "Someone else updated this visit. Reload it and enter your change again.",
+        });
+      }
+      if (stored?.updatedAt) versionMatch = { updatedAt: stored.updatedAt };
+    }
     // Master clinical history stays on Patient
     delete body.allergiesHistory;
     delete body.pastMedicalHistory;
@@ -1263,6 +1386,8 @@ router.put("/:id", async (req, res) => {
     delete body.patientId;
     delete body.prescriptionId;
     delete body.UMRNo;
+    // Referrers and their shares are changed only in Referral.
+    for (const key of Object.keys(body)) if (key.startsWith("commission")) delete body[key];
 
     // Billing flags are one-way: a stale client copy must never un-bill a line.
     if (
@@ -1299,18 +1424,10 @@ router.put("/:id", async (req, res) => {
     }
 
     let updated = await Prescription.findOneAndUpdate(
-      query,
+      { ...query, ...versionMatch },
       { $set: body },
       { new: true, runValidators: true },
     );
-
-    if (!updated && req.hospitalId) {
-      updated = await Prescription.findOneAndUpdate(
-        { $or: orConditions },
-        { $set: body },
-        { new: true, runValidators: true },
-      );
-    }
 
     if (!updated) {
       return res.status(404).json({ message: "Prescription not found" });
@@ -1343,11 +1460,26 @@ router.delete("/:id", async (req, res) => {
       : { $or: orConditions };
 
     let prescription = await Prescription.findOne(query).lean();
-    if (!prescription && req.hospitalId) {
-      prescription = await Prescription.findOne({ $or: orConditions }).lean();
-    }
     if (!prescription) {
       return res.status(404).json({ message: "Prescription not found" });
+    }
+    let billed = (prescription.medicineData || []).some((m) => m.pharmacyBilled) ||
+      (prescription.diagnosticData || []).some((t) => t.labBilled);
+    // Consultation, service, pharmacy and lab bills all point at the visit.
+    if (!billed && prescription.prescriptionId) {
+      const ownBills = {
+        hospitalId: prescription.hospitalId,
+        prescriptionId: prescription.prescriptionId,
+      };
+      const found = await Promise.all(
+        ["Consultation", "Action", "PharmacyReceipt", "DiagnosticsReceipt"].map(
+          (name) => req.tenantDb.model(name).exists(ownBills),
+        ),
+      );
+      billed = found.some(Boolean);
+    }
+    if (billed && !isAdmin(req)) {
+      return res.status(409).json({ message: "This visit has been billed and cannot be deleted." });
     }
 
     await Prescription.deleteOne({ _id: prescription._id });

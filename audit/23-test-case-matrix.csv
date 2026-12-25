@@ -1,0 +1,269 @@
+test_id,test,result,related_issue_severity,meaning
+-,health and readiness respond,pass,-,safe behaviour held
+-,login works only on own subdomain,pass,-,safe behaviour held
+-,patient registration assigns an ID and is tenant scoped,pass,-,safe behaviour held
+-,SOUND concurrent admissions to one bed: exactly one wins,pass,-,safe behaviour held
+-,SOUND same patient admitted concurrently: one open stay,pass,-,safe behaviour held
+-,SOUND discharge frees the bed and is idempotent,pass,-,safe behaviour held
+-,"SOUND hospital B cannot read or change hospital A's stay, patient or ward",pass,-,safe behaviour held
+-,SOUND concurrent registrations get distinct UMR numbers,pass,-,safe behaviour held
+B1-001,B1-001 outside report saved on a patient can be read back,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-002,B1-002 two shared hospitals can each have staff user ID 'reception1',fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-003,B1-003 doctor and nurse saving vitals from the same loaded chart keeps both,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-003b,B1-003b stale treatment save does not erase another doctor's new medicine,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-004,B1-004 general stay update cannot move a patient onto an occupied bed,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-005,B1-005 ward edit from a form opened before an admission keeps the bed occupied,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-006,B1-006 occupied ward cannot be deleted,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-009,B1-009 a staff member demoted from Admin loses admin rights at once,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-012,B1-012 patient with an open admission cannot be deleted,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-014,B1-014 readmitted legacy patient with active:false stays on the inpatient list,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-018,B1-018 public prescription never shows another hospital's stamp,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-019,B1-019 pharmacy billed flag saved from a stale copy does not erase the doctor's medicine,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-020,B1-020 receptionist cannot hard-delete a doctor's prescription,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-029,B1-029 service price and service bill can be edited by the id the API returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-030,B1-030 discharge without payment fields does not mark the stay settled,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,"SOUND control: a transfer on its own moves the bed, and an ordinary readmission is listed",pass,-,safe behaviour held
+B1-031,B1-031 transfer racing discharge or transfer never leaves a ghost bed,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-034,"B1-034 same doctor, date and time cannot be booked twice",fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-036,B1-036 two wards cannot share a wardId,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-037,B1-037 doctor cannot change own consultation fee,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-038,B1-038 final bill can still be recorded after a doctor discharges from the summary screen,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-024,B1-024 a newly created isolated hospital has no account with a password from the source code,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-025,B1-025/026 shared to isolated migration keeps legacy fields and certificates,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-027,B1-027 failed isolated to shared migration does not lock the hospital out,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-039,B1-039 PUT hospital cannot flip tenancy mode without moving data,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-010,B1-010 staff on one hospital network are not blocked by their own successful logins,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-001,B2-001 public lab report must not use another hospital's stamp/signature,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-002,B2-002 two sales computed from the same stock read must both be deducted,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-003,B2-003 server must reject negative stock,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-003,B2-003 server must reject a bill whose total disagrees with items / expired / oversold,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-004,B2-004 same pharmacy receipt submitted twice must create one bill,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-004,B2-004 same advance submitted twice must create one receipt,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-005,B2-005 refund larger than the bill and repeat refund must be rejected,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-006,B2-006 two technicians saving different tests on one bill must keep both results,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-007,B2-007 hospital B must be able to bill with a receiptId already used by hospital A,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-008,B2-008 pharmacy receipt can be read/edited/deleted by id,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-009,B2-009 advance receipt can be read/corrected by id and filtered by date,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-010,B2-010 literal sub-routes are not shadowed by /:id,fail,P3,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-011,B2-011 status/quantity updates that report 200 are stored,fail,P3,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-012,B2-012 nurse/PRO must not reach finance writes and dashboard,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-013,B2-013 branch sale by item_code must change that branch's stock,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-014,"B2-014 dashboard lab revenue equals net billed, and zero after a full refund",fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-015,B2-015 transfer day is charged to one ward only,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-016,B2-016 discount is subtracted once from commission base,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-017,B2-017 a refunded lab bill earns no commission,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-018,B2-018 PRO bonus is paid once on the excess over the threshold,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-019,B2-019 digest scheduled at the current IST minute fires on a UTC server,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,control: digest fires when scheduledTime equals the server's own clock,pass,-,safe behaviour held
+B2-020,B2-020 an expired trial loses access,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-021,B2-021 staff cannot approve their own leave,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-022,B2-022 searching a medicine name with a bracket works,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-023,B2-023 client cannot back-date a bill,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-024,B2-024 stock received without a batch number is stored,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-025,B2-025 moving an employee to a missing shift keeps the current shift,fail,P3,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-026,B2-026 adjustment references stay unique after a delete,fail,P3,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-027,B2-027 fixed co-pay never makes the patient pay more than the bill,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,lab inventory paged search works (populate master),pass,-,safe behaviour held
+-,finance reads are tenant scoped,pass,-,safe behaviour held
+B2-028,B2-028 selling 1 unit keeps every other batch,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B2-028,B2-028 a failed stock read must not erase stock,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-001,B3-001 OPD follow-up keeps the Allergies section,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-001,B3-001 IPD follow-up keeps the Allergies section,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-001,B3-001 ERA follow-up keeps the Allergies section,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-017,B3-017 family history is not rewritten as the patient's own history,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-017,B3-017 provisional diagnosis stays provisional,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-017,B3-017 text before the first heading survives,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-018,B3-018 rewrite of a long note: model is given the whole note,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,OK Telugu/Hindi mixed note survives an unrelated order,pass,-,safe behaviour held
+B3-002,B3-002 'do not stop all medicines' stops only Pantop,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-002,B3-002 'stop all medicines except insulin' keeps insulin,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-003,B3-003 exact name wins: stop 'Telma 40' does not stop 'Telma AM',fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-003,B3-003 stop 'Pan 40' does not stop 'Pantop D',fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-003,B3-003 removing the draft 'Wysolone 10mg' keeps 'Wysolone 20mg',fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-019,B3-019 a stopped lab is not returned as a lab to order,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-020,B3-020 dose change on an ongoing ward medicine also stops the old dose,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-021,B3-021 allergies sent by the client reach the model,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,OK IPD single exact stop works and leaves others alone,pass,-,safe behaviour held
+B3-022,B3-022 edit that omits dosages does not erase the existing dose schedule,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-023,"B3-023 truncated model JSON is retried, not silently shortened",fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,"OK garbage output twice returns an error, not an empty chart",pass,-,safe behaviour held
+-,OK provider outage returns 503 with no chart,pass,-,safe behaviour held
+B3-024,B3-024 receptionist cannot use the prescribing AI,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-004,B3-004 discharge duration 'Continue' is preserved,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-004,B3-004 discharge duration 'Lifelong' is preserved,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-004,B3-004 discharge duration 'two weeks' is preserved,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-004,B3-004 discharge duration 'Until review' is preserved,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-004,B3-004 editing one medicine in the document leaves the others' duration alone,pass,P0,safe behaviour held
+B3-025,B3-025 changed dosages do not keep the old instruction sentence,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-026,B3-026 partial summarySections keep the sections not mentioned,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-027,B3-027 unmatched removal is not reported as a change,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-028,B3-028 long section: the model sees all the text it must rewrite,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-005,B3-005 abnormal potassium after 20 normal values reaches the discharge prompt,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-005,B3-005 no tests is not described as 'No abnormal labs',fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-029,B3-029 patient name is not sent to the AI provider for discharge synthesis,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency 'once weekly' is not daily,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency 'TID' is 3/day,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency 'thrice daily' is 3/day,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency '1-1-1' is 3/day,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency '0-0-1' is 1/day,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-009,B3-009 frequency 'every 8 hours' is 3/day,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-010,B3-010 duration '1 month' is 30 days,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-010,B3-010 duration '10d' is 10 days,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-010,B3-010 duration '3 months' is 90 days,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-011,B3-011 adding Glimepiride+Metformin does not overwrite Metformin's code,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-011,B3-011 dose change 500 to 650 does not keep the 500 item code,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-011,B3-011 stopping 'insulin regular' leaves 'insulin glargine' alone when names differ,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-012,B3-012 'Paracetamol 650' is not replaced by a 125 mg syrup,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-007,B3-007 patient B's draft has none of patient A's medicines,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-008,B3-008 'ok but change it' does not save the old draft,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-006,B3-006 an edit saved between prepare and confirm is not lost,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-013,B3-013 a confirmed agent note can be read back,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-030,B3-030 double confirm creates one patient,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-031,B3-031 a nurse's agent prescription is attributed to the nurse,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-032,B3-032 confirmation card shows the dose,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-033,B3-033 a visit created by the agent appears in today's OP list (control row with a plain date does),fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-034,B3-034 summary does not show receipts of another patient with the same name,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,"OK model cannot execute a write itself, and injected note text cannot confirm",pass,-,safe behaviour held
+-,OK another user or tenant cannot confirm the action,pass,-,safe behaviour held
+-,OK tool use is refused for roles not listed,pass,-,safe behaviour held
+B3-015,"B3-015 unreadable expiry is left blank for the user, not invented",fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-015,B3-015 unreadable MRP is not invented,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B3-016,B3-016 zero-GST item stays at 0%,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,OK no non-loopback traffic,pass,-,safe behaviour held
+B4-001,B4-001 public lab report must not carry another hospital's signature or stamp,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-001b,B4-001b a report must not be signed by an unrelated doctor of the same hospital,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-002,B4-002 editing a parameter must not change units/range on an issued report,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-003,B4-003 a result must keep its own analyte name when its catalogue entry is gone,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-003b,B4-003b unlinked result must not take the name of the test it belongs to,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-004,B4-004 a receptionist must not be able to sign a discharge summary as a doctor,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-005,B4-005 signed summary text must survive a revision,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-006,B4-006 an autosave in flight must not undo a signature,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-007,B4-007 a stale screen must not silently overwrite a newer summary save,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-008,B4-008 an unsigned draft must not be readable or sendable on a public link,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-009,B4-009 public links must expire,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-010,B4-010 public discharge HTML must not keep event handlers,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-011,B4-011 the second hospital must be able to issue its first certificate,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-012,B4-012 IPD certificate prefill must find the admission,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-013,B4-013 certificate update must not move it to another hospital or revive a cancelled one,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-014,B4-014 consent template update must not move it to another hospital,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-015,B4-015 only authorised roles may destroy signed consents and report files,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-016,B4-016 merging must keep scan resolution and refuse files it cannot merge,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-016b,B4-016b merged A4 scan stays legible,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-017,B4-017 AI course prompt must not assert findings that are not in the record,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-018,B4-018 a template timeout must not cause a second message,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-019,B4-019 an 11-digit mistyped Indian mobile must be rejected,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-020,"B4-020 unit inference for hemoglobin, albumin and HbA1c",fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-021,B4-021 urine creatinine must not inherit serum creatinine identity,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-022,B4-022 test prices must not be negative,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-023,B4-023 public master search must cap results and survive bad patterns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-024,B4-024 concurrent result entry on one receipt must keep both results,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-028,B4-028 a signed summary can be sent using the screen's save-then-send sequence,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-OK,B4-OK tenant checks that should hold,pass,-,safe behaviour held
+B4-025,B4-025 three-decimal results keep their decimal point,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-026,B4-026 one-sided and qualitative ranges are flagged,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B4-027,B4-027 a 15-day-old written as 15d is a child,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-001,F1-001 nurse leaving the visit screen must not erase what the doctor saved meanwhile,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-002,F1-002 a once-weekly medicine keeps a weekly quantity,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-002,F1-002 insulin pen quantity is not units x days,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-002,F1-002 stat dose is not turned into a 5 day course,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-003,F1-003 an AI edit that changes only duration keeps the dose schedule,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-004,F1-004 a partial AI note must not delete other sections,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-005,F1-005 AI must not report a medicine stopped when it is still on the chart,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-006,F1-006 allergy check flags same-class and same-molecule medicines,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-006,F1-006 'NKDA (No Known Allergies)' is not listed as an allergy,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-010,F1-010 a ward lab the doctor stops is not handed back as a lab to order,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-011,F1-011 'stop pan' on the ward does not remove a different drug,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-012,"F1-012 a doctor who does not own the visit, or a receptionist, cannot rewrite its medicines",fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,F1 control: prescriptions of another tenant cannot be read or changed,pass,-,safe behaviour held
+-,F1 control: half tablet and BD for 5 days compute correctly,pass,-,safe behaviour held
+F1-013,F1-013 a ward dose change made in AI Write replaces the running order,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-013,F1-013 a ward strength change does not leave both strengths running,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F1-013,F1-013 stopping one strength and starting another leaves the new one running,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,control: a plain save cannot change a signed summary,pass,-,safe behaviour held
+F2-002,F2-002 a stale save must not overwrite a newer summary,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-001,F2-001 a blank save must not erase a populated draft,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-005,F2-005 Receptionist must not sign a discharge summary,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-005,F2-005 Pharmacist must not sign a discharge summary,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-005,F2-005 Accountant must not sign a discharge summary,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-009,F2-009 two overlapping chart saves must keep both entries,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-016,F2-016 Receptionist must not rewrite treatment and doctor notes,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-016,F2-016 a discharged stay's chart must be closed to ordinary edits,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-017,F2-017 discharge from the summary screen must keep recorded bill values,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-017,F2-017 the cashier's bill must be recorded after a doctor discharged from the summary screen,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-023,F2-023 unquoted event handlers must not pass the public summary sanitiser,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-018,F2-018 discharge must not change a signed summary,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-011,F2-011 admitting with B's UMR and A's identity must be refused,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-015,F2-015 ER edit form payload must keep consultant history,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-019,F2-019 the latest same-day result must be printed,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F2-020,F2-020 a female patient's range must not be the adult male range,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F3-003,F3-003 morning+night stays morning+night after save,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F3-003,F3-003 morning+afternoon stays morning+afternoon after save,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F3-003,F3-003 insulin morning+night units keep their times,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F3-010,F3-010 SOS medicine does not become a scheduled dose,pass,P2,safe behaviour held
+F3-011,"F3-011 item code, generic and typed quantity survive a re-save",fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F5-009,F5-009 an abnormal result stays flagged when printed right after entry and save,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F5-001,F5-001 one of three parameters filled is not completed,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-001,F6-001 ten tablets from an AI-scanned strip of MRP 130 sell for 130,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-002,F6-002 unreadable expiry and batch are left blank for a person to fill,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-002b,F6-002b a 0% GST line stays 0%,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-007,F6-007 GST inside 112.00 at 12% is 12.00,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-016,F6-016 picking the same medicine twice bills every unit taken from stock,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-B2,F6-B2-028 selling 5 keeps every other batch,fail,-,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-027,F6-027 sale tax report shows the tax of a real sale,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-028,F6-028 tax-inclusive purchase of 112 at 12% reports 100 + 12 = 112,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-028b,F6-028b AI purchase of 10 packs at 100 reports 1000 before tax,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-020,F6-020 fulfilling an indent works in a browser that did not raise it,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F6-029,F6-029 doctorId filter returns only that doctor's sales,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F7-001,F7-001 a commission marked paid stays paid after the list is reloaded,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F7-003,F7-003 an existing expense can be edited from the expenses list,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F8a-001,F8a-001 printed prescription shows the patient's allergy (doctor note present),fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F8a-001,F8a-001 printed prescription shows the patient's allergy (no doctor note),fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F8a-002,"F8a-002 'No fever, cough, vomiting' does not print cough as present",fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F8a-004,F8a-004 dose change stops the old strength and adds the new one,pass,P0,safe behaviour held
+F8a-005,F8a-005 stopping Adrenaline leaves Noradrenaline running,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,control: stopping one unrelated medicine leaves the other alone,pass,-,safe behaviour held
+F8a-004b,"F8a-004b same medicine, OD to BD: the replacement order is added",fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F8a-004b,"F8a-004b new strength, same generic name: the replacement order is added",fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+-,control: a valid tariff gives cover,pass,-,safe behaviour held
+F9a-023,F9a-023 a renewed tariff is used when the expired one is also on file,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+F9a-024,F9a-024 an exclusion for one condition does not remove cover for another,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-001,X-001 every route that looks a record up by `id` uses a model that has an `id` field,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 AdvanceReceipt: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 Holiday: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 Action: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 Shift: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 Leave: a record can be read by the _id the list returns,pass,P2,safe behaviour held
+X-002,X-002 NurseDesc: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+X-002,X-002 Stamp: a record can be read by the _id the list returns,fail,P2,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+J1,"J1 outpatient: register, check in, prescribe, bill lab, enter result, dispense",pass,-,safe behaviour held
+J1b,J1b a same-day second check-in reuses the visit,pass,-,safe behaviour held
+J2,"J2 inpatient: admit to bed, chart, transfer, interim bill, discharge, bed freed, readmit",pass,-,safe behaviour held
+J3,J3 clinical-only hospital using its own HMS numbers,pass,-,safe behaviour held
+J5,"J5 hospitals A, B and C cannot read or change each other's records by id",pass,-,safe behaviour held
+C1,C1 40 simultaneous registrations get unique UMR numbers,pass,-,safe behaviour held
+C2,C2 six simultaneous admissions to one bed: exactly one gets it,pass,-,safe behaviour held
+C3,C3 double-clicked admission creates one stay,pass,-,safe behaviour held
+C4,C4 double-clicked new-patient form creates one patient,fail,-,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+C5,C5 simultaneous check-ins create one visit,pass,-,safe behaviour held
+-,no real outbound traffic,pass,-,safe behaviour held
+B1-012,B1-012 a patient with an open admission cannot be deleted,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-018,B1-018 public prescription carries no stamp from another hospital,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-019,B1-019 a stale visit save does not remove another user's medicine,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-003,B1-003 a stale admission save does not remove another user's vitals,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-025,B1-025 shared to isolated migration keeps fields outside the current schema,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-001,B1-001 a saved outside report is stored,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-004,B1-004 an ordinary admission edit cannot take an occupied bed,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-005,B1-005 editing a ward from an old screen keeps current occupancy,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-020,B1-020 a nurse cannot permanently delete a billed visit,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-030,B1-030 discharge without billing details is not marked settled,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-010,B1-010 thirty different staff can sign in from one hospital network within 15 minutes,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B1-026,B1-026 shared to isolated migration brings certificates,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-003a,B5-003a Nurse/PRO cannot delete a paid advance receipt,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-003b,B5-003b Receptionist cannot delete a paid lab bill,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-003c,B5-003c HR Manager cannot alter an expense or read patients,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-005,B5-005 changing a user's role takes effect on the next request,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-006,B5-006 rerunning the embedded-data migration does not overwrite a newer live admission,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-001,B5-001 a newly provisioned isolated hospital has no accounts with built-in passwords,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-002,B5-002 two shared hospitals can each have a staff user with the same login name,fail,P1,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-003,B5-003 a receptionist cannot change the master price list or delete bills,fail,P0,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup
+B5-004,B5-004 GET /date-range on receipts is reachable,fail,P3,safe behaviour did not hold; see the issue and notes/second-pass.md for tests with doubted setup

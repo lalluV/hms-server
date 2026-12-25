@@ -1,0 +1,7 @@
+12037	hms/src/components/AIClinicalNoteModal/AIClinicalNotePanel.jsx
+627	hms/src/components/AIClinicalNoteModal/ListenSessionOverlay.jsx
+541	hms/src/components/AIClinicalNoteModal/PracticeSuggestPills.jsx
+724	hms/src/components/ClinicalPackages/ClinicalPackagePicker.jsx
+586	hms/src/components/ClinicalPackages/ClinicalPackagesSettings.jsx
+179	hms/src/components/ClinicalPackages/SavePackageDialog.jsx
+1106	hms/src/components/DocMyndAgent/DocMyndChatWidget.jsx

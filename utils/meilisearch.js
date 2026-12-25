@@ -1080,7 +1080,7 @@ async function syncHospitalDiagnostics(hospitalId, Diagnostic) {
     : key;
   const docs = await Diagnostic.find({
     $or: [{ hospitalId: hospitalObjectId }, { hospitalId: key }],
-  }).lean();
+  }).setOptions({ rawPrices: true }).lean();
 
   if (docs.length > 0) {
     await indexHospitalDiagnostics(docs);

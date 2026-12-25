@@ -1,0 +1,7 @@
+hms/src/components/AIClinicalNoteModal/AIClinicalNotePanel.jsx	1-12037	full	Shared review workstation (OPD/IPD/ERA/discharge/nurse): AI follow-up, voice, drafts, packages, save
+hms/src/components/AIClinicalNoteModal/ListenSessionOverlay.jsx	1-627	full	Ambient listen overlay
+hms/src/components/AIClinicalNoteModal/PracticeSuggestPills.jsx	1-541	full	Practice suggestion pills
+hms/src/components/ClinicalPackages/ClinicalPackagePicker.jsx	1-724	full	Package picker
+hms/src/components/ClinicalPackages/ClinicalPackagesSettings.jsx	1-586	full	Package settings
+hms/src/components/ClinicalPackages/SavePackageDialog.jsx	1-179	full	Save package dialog
+hms/src/components/DocMyndAgent/DocMyndChatWidget.jsx	1-1106	full	Agent chat widget

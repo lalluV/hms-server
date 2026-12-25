@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utils/text");
 // routes/masterDiagnostics.js
 const express = require("express");
 const router = express.Router();
@@ -28,11 +29,11 @@ router.get("/", async (req, res) => {
     // Search filter
     if (search) {
       query.$or = [
-        { test_code: { $regex: search, $options: "i" } },
-        { name: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { deptname: { $regex: search, $options: "i" } },
-        { subdeptname: { $regex: search, $options: "i" } },
+        { test_code: { $regex: escapeRegex(search), $options: "i" } },
+        { name: { $regex: escapeRegex(search), $options: "i" } },
+        { description: { $regex: escapeRegex(search), $options: "i" } },
+        { deptname: { $regex: escapeRegex(search), $options: "i" } },
+        { subdeptname: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 
@@ -360,11 +361,11 @@ router.get("/search/autocomplete", async (req, res) => {
     const query = {
       active: active === "true" || active === true,
       $or: [
-        { test_code: { $regex: q, $options: "i" } },
-        { name: { $regex: q, $options: "i" } },
-        { description: { $regex: q, $options: "i" } },
-        { deptname: { $regex: q, $options: "i" } },
-        { subdeptname: { $regex: q, $options: "i" } },
+        { test_code: { $regex: escapeRegex(q), $options: "i" } },
+        { name: { $regex: escapeRegex(q), $options: "i" } },
+        { description: { $regex: escapeRegex(q), $options: "i" } },
+        { deptname: { $regex: escapeRegex(q), $options: "i" } },
+        { subdeptname: { $regex: escapeRegex(q), $options: "i" } },
       ],
     };
 

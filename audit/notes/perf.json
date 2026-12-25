@@ -1,0 +1,290 @@
+{
+ "date": "2026-12-19T09:59:03.200Z",
+ "machine": "Apple M1, 8 cores, 8 GB, Node v24.6.0",
+ "load1m": 2.71142578125,
+ "data": {
+  "patients": 20000,
+  "visits": 30000,
+  "stays": 3000,
+  "lab": 20000,
+  "pharmacy": 20000,
+  "stock": 3000
+ },
+ "results": {
+  "patient list": {
+   "url": "/api/patients?page=1&limit=20",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 194,
+    "p95": 207,
+    "p99": 247,
+    "kb": 23,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 663,
+    "p95": 812,
+    "p99": 906,
+    "kb": 23,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "patient search": {
+   "url": "/api/patients?page=1&limit=20&search=Patient%20199",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 344,
+    "p95": 453,
+    "p99": 597,
+    "kb": 19,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 952,
+    "p95": 1202,
+    "p99": 1303,
+    "kb": 19,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "patient by UMR": {
+   "url": "/api/patients/PERF77",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 3,
+    "p95": 4,
+    "p99": 5,
+    "kb": 1,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 20,
+    "p95": 28,
+    "p99": 39,
+    "kb": 1,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "OP queue": {
+   "url": "/api/prescriptions/queue",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 84,
+    "p95": 89,
+    "p99": 101,
+    "kb": 29,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 263,
+    "p95": 333,
+    "p99": 373,
+    "kb": 29,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "visits of a patient": {
+   "url": "/api/prescriptions/patient/PERF77",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 68,
+    "p95": 70,
+    "p99": 72,
+    "kb": 1,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 174,
+    "p95": 254,
+    "p99": 271,
+    "kb": 1,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "IPD roster": {
+   "url": "/api/ip-admissions?page=1&limit=20",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 19,
+    "p95": 24,
+    "p99": 25,
+    "kb": 18,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 51,
+    "p95": 68,
+    "p99": 81,
+    "kb": 18,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "lab receipts": {
+   "url": "/api/diagnostics-receipts?page=1&limit=20",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 43,
+    "p95": 46,
+    "p99": 47,
+    "kb": 8,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 128,
+    "p95": 187,
+    "p99": 244,
+    "kb": 8,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "lab receipts of a patient": {
+   "url": "/api/diagnostics-receipts/patient/PERF77",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 21,
+    "p95": 22,
+    "p99": 26,
+    "kb": 0,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 51,
+    "p95": 77,
+    "p99": 92,
+    "kb": 0,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "pharmacy receipts": {
+   "url": "/api/pharmacy-receipts?page=1&limit=20",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 42,
+    "p95": 44,
+    "p99": 46,
+    "kb": 7,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 121,
+    "p95": 170,
+    "p99": 189,
+    "kb": 7,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "pharmacy stock": {
+   "url": "/api/pharmacy",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 36,
+    "p95": 39,
+    "p99": 57,
+    "kb": 686,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 285,
+    "p95": 369,
+    "p99": 390,
+    "kb": 686,
+    "status": {
+     "200": 200
+    }
+   }
+  },
+  "dashboard": {
+   "url": "/api/dashboard/statistics",
+   "one": {
+    "n": 100,
+    "conc": 1,
+    "p50": 268,
+    "p95": 283,
+    "p99": 307,
+    "kb": 1,
+    "status": {
+     "200": 100
+    }
+   },
+   "ten": {
+    "n": 200,
+    "conc": 10,
+    "p50": 1913,
+    "p95": 2162,
+    "p99": 2563,
+    "kb": 1,
+    "status": {
+     "200": 200
+    }
+   }
+  }
+ }
+}

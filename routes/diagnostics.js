@@ -15,6 +15,7 @@ const {
   searchHospitalDiagnostics,
   ensureHospitalDiagnosticsIndexed,
 } = require("../utils/meilisearch");
+const { leaveBranchList, rejoinBranchList } = require("../utils/branchPrices");
 
 applyTenantEntitlements(router, { moduleKey: "lab" });
 
@@ -212,6 +213,24 @@ router.get("/:id", async (req, res) => {
 });
 
 // Create diagnostic from master diagnostic
+/** Bills, stock use and labels all find a test by its code, so it always has one. */
+const testCode = (code, id) => String(code || "").trim() || `T-${String(id).slice(-6).toUpperCase()}`;
+
+/** A test this branch removed earlier goes back on its list, with the price given now. */
+async function putBackOnList(Diagnostic, req, sent) {
+  const again = await rejoinBranchList(Diagnostic, {
+    hospitalId: req.hospitalId,
+    $or: [
+      { name: { $regex: `^\\s*${escapeRegex(String(sent.name || "").trim())}\\s*$`, $options: "i" } },
+      ...(sent.diagnosticId ? [{ diagnosticId: sent.diagnosticId }] : []),
+    ],
+  });
+  if (!again) return null;
+  if (sent.price !== undefined) again.price = sent.price;
+  if (sent.mrp !== undefined) again.mrp = sent.mrp;
+  return again.save();
+}
+
 router.post("/from-master/:masterId", async (req, res) => {
   try {
     const Diagnostic = req.tenantDb.model("Diagnostic");
@@ -333,6 +352,11 @@ router.post("/from-master/:masterId", async (req, res) => {
       parameterLinks = resolved;
     }
 
+    const again = await putBackOnList(Diagnostic, req, {
+      ...req.body, diagnosticId: masterDiagnostic._id, name: req.body.name || masterDiagnostic.name,
+    });
+    if (again) return res.status(201).json(await hydrateDiagnostics(Parameter, again));
+
     // Create hospital diagnostic from master with defaults
     const hospitalDiagnostic = new Diagnostic({
       hospitalId: req.hospitalId,
@@ -352,6 +376,7 @@ router.post("/from-master/:masterId", async (req, res) => {
         [],
       type: req.body.type || "Test",
       visitType: req.body.visitType || "Center",
+      reagents: Array.isArray(req.body.reagents) ? req.body.reagents : [],
       active: req.body.active !== false,
       isCustom: false, // Created from master
       // Pricing must be set by hospital
@@ -362,6 +387,7 @@ router.post("/from-master/:masterId", async (req, res) => {
       includedTests: normalized.includedTests || [],
     });
 
+    hospitalDiagnostic.code = testCode(hospitalDiagnostic.code, hospitalDiagnostic._id);
     const newDiagnostic = await hospitalDiagnostic.save();
     const hydrated = await hydrateDiagnostics(Parameter, newDiagnostic);
     indexHospitalDiagnosticSafely(hydrated);
@@ -374,6 +400,9 @@ router.post("/from-master/:masterId", async (req, res) => {
 
 // Create new diagnostic (supports both custom and from master)
 router.post("/", async (req, res) => {
+  if (Number(req.body?.price) < 0) {
+    return res.status(400).json({ message: "Price cannot be negative" });
+  }
   try {
     const Diagnostic = req.tenantDb.model("Diagnostic");
     const Parameter = req.tenantDb.model("Parameter");
@@ -392,11 +421,15 @@ router.post("/", async (req, res) => {
       req.body || {},
     );
 
+    const again = await putBackOnList(Diagnostic, req, normalized);
+    if (again) return res.status(201).json(await hydrateDiagnostics(Parameter, again));
+
     const diagnostic = new Diagnostic({
       ...normalized,
       hospitalId: req.hospitalId,
       isCustom: !req.body.diagnosticId, // Custom if no master reference
     });
+    diagnostic.code = testCode(diagnostic.code, diagnostic._id);
     const newDiagnostic = await diagnostic.save();
     const hydrated = await hydrateDiagnostics(Parameter, newDiagnostic);
     indexHospitalDiagnosticSafely(hydrated);
@@ -408,6 +441,9 @@ router.post("/", async (req, res) => {
 
 // Update diagnostic
 router.put("/:id", async (req, res) => {
+  if (Number(req.body?.price) < 0) {
+    return res.status(400).json({ message: "Price cannot be negative" });
+  }
   try {
     const Diagnostic = req.tenantDb.model("Diagnostic");
     const Parameter = req.tenantDb.model("Parameter");
@@ -424,6 +460,7 @@ router.put("/:id", async (req, res) => {
     }
 
     Object.assign(diagnostic, normalized);
+    diagnostic.code = testCode(diagnostic.code, diagnostic._id);
     await diagnostic.save();
     const hydrated = await hydrateDiagnostics(Parameter, diagnostic);
     indexHospitalDiagnosticSafely(hydrated);
@@ -454,6 +491,22 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
+    const ids = [String(diagnostic._id), diagnostic.code].filter(Boolean);
+    const packages = await Diagnostic.find({
+      hospitalId: diagnostic.hospitalId,
+      _id: { $ne: diagnostic._id },
+      $or: [{ "includedTests.id": { $in: ids } }, { "includedTests.code": { $in: ids } }],
+    }).select("name").lean();
+    if (packages.length) {
+      return res.status(409).json({
+        message: `This test is part of ${packages.map((p) => p.name).join(", ")}. Remove it from there first.`,
+      });
+    }
+
+    // Only off this branch's list, unless no other branch has it any more.
+    if (await leaveBranchList(Diagnostic, diagnostic._id)) {
+      return res.json({ message: "Diagnostic removed from this branch", id: diagnostic._id });
+    }
     await diagnostic.deleteOne();
     deleteHospitalDiagnostic(diagnostic._id).catch((error) => {
       console.warn(

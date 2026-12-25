@@ -17,7 +17,6 @@ dist
 dist-ssr
 *.local
 tmp
-test
 
 # Editor directories and files
 .vscode/*

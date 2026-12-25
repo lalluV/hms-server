@@ -5,6 +5,7 @@
  */
 
 const express = require("express");
+const { findMedicine, editMedicine, missingMessage } = require("../utils/aiMerge");
 const router = express.Router();
 const {
   applyEntitlementsNoTenantDb,
@@ -213,9 +214,19 @@ function compactChartForFollowUpPrompt(chart) {
     procedures: (Array.isArray(c.procedures) ? c.procedures : []).map(
       slimNamed,
     ),
-    doctorNotes: String(c.doctorNotes || "").slice(0, 2000),
+    doctorNotes: String(c.doctorNotes || ""),
     vitals: c.vitals || {},
   };
+}
+
+/** Safety facts the screen knows and the model must weigh. */
+function patientContext(body = {}) {
+  const lines = [
+    body.allergies && `Known allergies: ${String(body.allergies).slice(0, 1000)}`,
+    body.age !== undefined && body.age !== "" && `Age: ${body.age}`,
+    body.gender && `Sex: ${body.gender}`,
+  ].filter(Boolean);
+  return lines.length ? `\n\nPATIENT:\n${lines.join("\n")}` : "";
 }
 
 function buildOpdReviewFollowUpUserPrompt(instruction, currentChart) {
@@ -267,6 +278,7 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
   }
 
   // Process delta.medicineOps
+  const notFound = [];
   let addedMedIndex = 0;
   if (Array.isArray(d.medicineOps) && d.medicineOps.length > 0) {
     for (const op of d.medicineOps) {
@@ -275,11 +287,10 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
         .toLowerCase();
       const kind = String(op?.op || "").toLowerCase();
 
-      const activeIdx = medicines.findIndex(
-        (m) =>
-          nameKey(m) === matchName ||
-          (op?.medicine && nameKey(m) === nameKey(op.medicine)),
-      );
+      let activeIdx = findMedicine(medicines, op?.match || op?.medicine?.name);
+      if (activeIdx < 0 && op?.medicine) {
+        activeIdx = findMedicine(medicines, op.medicine.name);
+      }
 
       if (kind === "add" && op.medicine) {
         medicines.splice(addedMedIndex++, 0, {
@@ -293,9 +304,11 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
           Array.isArray(op.steps) && op.steps.length > 0
             ? op.steps
             : [op.medicine];
+        const previous =
+          activeIdx >= 0 && steps.length === 1 ? medicines[activeIdx] : null;
         const formatted = steps.map((s) => ({
-          ...s,
-          generic_name: "",
+          ...(previous ? editMedicine(previous, s) : s),
+          generic_name: previous?.generic_name || "",
           action: "add",
           origin: "review",
         }));
@@ -312,7 +325,7 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
             addedMedIndex = Math.max(0, addedMedIndex - 1);
           }
         } else if (matchName) {
-          medicines = medicines.filter((m) => nameKey(m) !== matchName);
+          notFound.push(op.match);
         }
       }
     }
@@ -418,10 +431,8 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
 
   if (d.clearNote) {
     doctorNotes = "";
-  } else if (fromString.trim()) {
-    doctorNotes = fromString.trim();
-  } else if (fromSections.trim()) {
-    doctorNotes = fromSections.trim();
+  } else if (fromString.trim() || fromSections.trim()) {
+    doctorNotes = keepSections(chart.doctorNotes, fromString.trim() || fromSections.trim());
   } else if (Array.isArray(d.noteOps) && d.noteOps.length > 0) {
     doctorNotes = mergeNoteWithOps(chart.doctorNotes, d.noteOps);
   } else {
@@ -430,7 +441,16 @@ function mergeOpdChartDelta(currentChart, delta, instruction = "") {
 
   doctorNotes = formatDoctorNotesLayout(doctorNotes);
 
-  return { medicines, labTests, procedures, vitals, doctorNotes };
+  return { medicines, labTests, procedures, vitals, doctorNotes, notFound };
+}
+
+/** A partial rewrite replaces only the sections it contains. */
+function keepSections(before, after) {
+  const old = parseComposedNoteSections(before);
+  const next = parseComposedNoteSections(after);
+  const named = (sections) => Object.keys(sections).some((key) => !key.startsWith("_"));
+  if (!named(old) || !named(next)) return after;
+  return composeNoteFromSections({ ...old, ...next }) || after;
 }
 
 function extractJsonObject(str) {
@@ -499,16 +519,8 @@ function repairTruncatedJsonObject(text) {
 }
 
 function parseFollowUpDeltaJson(content) {
-  const raw = extractJsonObject(content);
-  try {
-    return JSON.parse(raw);
-  } catch (firstError) {
-    try {
-      return repairTruncatedJsonObject(raw);
-    } catch {
-      throw firstError;
-    }
-  }
+  // A cut-off reply must be asked for again, never patched up and applied.
+  return JSON.parse(extractJsonObject(content));
 }
 
 function isGreetingOnly(text) {
@@ -635,16 +647,14 @@ router.post("/review-followup", async (req, res) => {
       });
     }
 
-    const userPrompt = buildOpdReviewFollowUpUserPrompt(instruction, chart);
+    const userPrompt =
+      buildOpdReviewFollowUpUserPrompt(instruction, chart) + patientContext(req.body);
     const systemContent = `${PARSE_CLINICAL_NOTE_SYSTEM_PROMPT}\n${OPD_REVIEW_FOLLOWUP_SYSTEM_ADDENDUM}`;
 
     const followUpMessages = [
       { role: "system", content: systemContent },
       { role: "user", content: userPrompt },
     ];
-
-    console.log("=== [OPD AI FOLLOW-UP INPUT] ===");
-    console.log("Instruction:", instruction);
 
     let response;
     try {
@@ -713,16 +723,6 @@ router.post("/review-followup", async (req, res) => {
 
     const merged = mergeOpdChartDelta(chart, delta, instruction);
 
-    console.log("=== [OPD AI FINAL RESULT] ===");
-    console.log(
-      "Medicines:",
-      merged.medicines.map((m) => m.name),
-    );
-    console.log(
-      "Labs:",
-      merged.labTests.map((t) => (typeof t === "string" ? t : t?.name)),
-    );
-
     const result = {
       medicines: merged.medicines,
       labTests: merged.labTests
@@ -751,6 +751,9 @@ router.post("/review-followup", async (req, res) => {
         ),
     };
 
+    if (merged.notFound?.length) {
+      result.assistantReply = missingMessage(merged.notFound);
+    }
     return res.json(result);
   } catch (error) {
     console.error("Unexpected error in OPD AI:", error);
@@ -867,3 +870,4 @@ module.exports.PARSE_CLINICAL_NOTE_SYSTEM_PROMPT =
 module.exports.buildOpdReviewFollowUpUserPrompt =
   buildOpdReviewFollowUpUserPrompt;
 module.exports.mergeOpdChartDelta = mergeOpdChartDelta;
+module.exports.patientContext = patientContext;

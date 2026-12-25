@@ -10,6 +10,7 @@
  */
 
 const express = require("express");
+const { findMedicine, editMedicine, missingMessage } = require("../utils/aiMerge");
 const router = express.Router();
 const {
   applyEntitlementsNoTenantDb,
@@ -63,7 +64,7 @@ const DISCHARGE_REVIEW_FOLLOWUP_SYSTEM_ADDENDUM = `
 DISCHARGE SUMMARY FOLLOW-UP MODE — PATCH ONLY
 1. DISCHARGE TAKE-HOME PRESCRIPTIONS (WITH DURATION):
 - Medicines are take-home discharge prescriptions dispensed by pharmacy for outpatient consumption.
-- DURATION IS REQUIRED for scheduled courses (e.g. "5 days", "7 days", "10 days", "1 month"). Default to "5 days" if unspecified.
+- Copy the duration exactly as stated (e.g. "5 days", "1 month", "Continue", "Lifelong"). If none was stated, leave duration "". Never invent one.
 - SOS / PRN / as-needed medicines (same as OPD): set duration to exactly "as needed" — do NOT invent a day count (never "5 days" for SOS). Put SOS in directions; quantity may still be set (e.g. 10) when useful.
 - If the doctor states both SOS and an explicit course (e.g. "pcm sos 5 days"), keep that day count as duration.
 - Include accurate dosage, frequency, route, and plain English instructions.
@@ -163,10 +164,10 @@ function hasExplicitCourseDuration(duration) {
   const text = String(duration || "").trim();
   if (!text) return false;
   if (/^as\s+needed\b|^sos\b|^prn\b/i.test(text)) return false;
-  return /\d/.test(text);
+  return true;
 }
 
-/** OPD-aligned: SOS/PRN → "as needed"; else default scheduled course to 5 days. */
+/** SOS/PRN → "as needed". A duration nobody gave is left blank, never invented. */
 function resolveDischargeMedicineDuration(med = {}, fallback = "") {
   const raw = med?.duration ?? med?.durationText ?? "";
   if (isSosOrPrnMedicine(med)) {
@@ -193,15 +194,14 @@ function resolveDischargeMedicineDuration(med = {}, fallback = "") {
       : String(raw).trim();
   }
   const fallbackText = String(fallback || "").trim();
-  if (fallbackText) return fallbackText;
-  return "5 days";
+  return fallbackText;
 }
 
 function buildDischargeReviewFollowUpUserPrompt(instruction, currentChart) {
   const chart =
     currentChart && typeof currentChart === "object" ? currentChart : {};
   return `SETTING: DISCHARGE SUMMARY (Take-home discharge plan).
-DURATION: Required for scheduled medicines (e.g. "5 days", "10 days"). SOS/PRN → duration "as needed" (no day count).
+DURATION: Copy what was stated; leave "" if none was stated. SOS/PRN → duration "as needed" (no day count).
 LABS: Repeat or recommended investigations.
 DISCHARGE FIELDS: finalDiagnosis, dischargeCondition, dischargeDestination, dischargeInstructions, followUpPlan, counselling, summarySections.
 FORMAT: Use short bullet lines ("- …") with newlines for readable clinical text — not long paragraphs.
@@ -247,11 +247,19 @@ function mergeDischargeFieldsPatch(existing = {}, incoming = {}) {
   ) {
     next.lengthOfStay = Number(inc.lengthOfStay);
   }
-  if (Array.isArray(inc.summarySections) && inc.summarySections.length > 0) {
-    next.summarySections = inc.summarySections;
-  } else if (!Array.isArray(prev.summarySections)) {
-    next.summarySections = [];
+  const sections = Array.isArray(prev.summarySections)
+    ? [...prev.summarySections]
+    : [];
+  const key = (section) =>
+    String(section?.title || section?.id || "").trim().toLowerCase();
+  for (const section of Array.isArray(inc.summarySections) ? inc.summarySections : []) {
+    const at = sections.findIndex(
+      (old) => (section?.id && old?.id === section.id) || key(old) === key(section),
+    );
+    if (at >= 0) sections[at] = { ...sections[at], ...section };
+    else sections.push(section);
   }
+  next.summarySections = sections;
 
   return next;
 }
@@ -300,66 +308,49 @@ function withMedicineInstructions(med = {}, ...fallbacks) {
   };
 }
 
-function applyMedicineOps(current, ops, clear = false) {
+const scheduleSentence = (dosages) =>
+  (Array.isArray(dosages) ? dosages : [])
+    .filter((d) => d?.time)
+    .map((d) => `${d.amount ?? 1} in the ${String(d.time).toLowerCase()}`)
+    .join(", ");
+
+function applyMedicineOps(current, ops, clear = false, notFound = []) {
   let medicines = !clear && Array.isArray(current) ? [...current] : [];
   for (const op of Array.isArray(ops) ? ops : []) {
-    const matchName = String(op?.match || op?.medicine?.name || "")
-      .trim()
-      .toLowerCase();
+    const target = String(op?.match || op?.medicine?.name || "").trim();
     const kind = String(op?.op || "").toLowerCase();
+    const idx = target ? findMedicine(medicines, target) : -1;
 
-    if (kind === "add" && op.medicine) {
+    if (kind === "remove") {
+      if (idx >= 0) medicines.splice(idx, 1);
+      else if (target) notFound.push(target);
+    } else if (kind === "edit" && op.medicine && idx >= 0) {
+      const previous = medicines[idx];
+      const next = editMedicine(previous, op.medicine);
+      const rescheduled =
+        !next.instructions && !next.directions && !next.patientDirections;
+      // A new schedule gets a new sentence, never the old one.
+      const sentence =
+        medicineInstructionSentence(
+          op.medicine,
+          rescheduled ? {} : previous,
+        ) || (rescheduled ? scheduleSentence(next.dosages) : "");
+      if (sentence) {
+        next.instructions = sentence;
+        next.directions = sentence;
+        next.patientDirections = sentence;
+      }
+      medicines[idx] = {
+        ...next,
+        duration: resolveDischargeMedicineDuration(next, previous.duration),
+      };
+    } else if ((kind === "add" || kind === "edit") && op.medicine) {
       const medicine = withMedicineInstructions(op.medicine);
       medicines.push({
         ...medicine,
         duration: resolveDischargeMedicineDuration(medicine),
         action: "add",
       });
-    } else if (kind === "remove" && matchName) {
-      medicines = medicines.filter(
-        (m) =>
-          String(m?.name || "")
-            .trim()
-            .toLowerCase() !== matchName,
-      );
-    } else if (kind === "edit" && op.medicine) {
-      const idx = medicines.findIndex(
-        (m) =>
-          String(m?.name || "")
-            .trim()
-            .toLowerCase() === matchName,
-      );
-      if (idx >= 0) {
-        const sentence = medicineInstructionSentence(
-          op.medicine,
-          medicines[idx],
-        );
-        const merged = {
-          ...medicines[idx],
-          ...op.medicine,
-          ...(sentence
-            ? {
-                instructions: sentence,
-                directions: sentence,
-                patientDirections: sentence,
-              }
-            : {}),
-        };
-        medicines[idx] = {
-          ...merged,
-          duration: resolveDischargeMedicineDuration(
-            merged,
-            medicines[idx].duration,
-          ),
-        };
-      } else {
-        const medicine = withMedicineInstructions(op.medicine);
-        medicines.push({
-          ...medicine,
-          duration: resolveDischargeMedicineDuration(medicine),
-          action: "add",
-        });
-      }
     }
   }
   return medicines;
@@ -574,7 +565,7 @@ RULES:
 - assistantReply: ONE short sentence naming what changed (e.g. "Updated follow-up and added a biopsy section.").
 
 MEDICINE & LAB RULES:
-- Take-home medicines need a duration for scheduled courses (default "5 days"); SOS/PRN use "as needed".
+- Take-home medicines keep the stated duration; leave "" if none was stated. SOS/PRN use "as needed".
 - Every added or edited medicine MUST include instructions: one short how-to-take sentence (dose, time of day, before or after food, and any caution the doctor stated). Put that same sentence in directions. Do not leave instructions empty when a schedule is known.
 - medicineOps: { "op": "add" | "edit" | "remove", "match": "existing name", "medicine": { name, type, duration, directions, instructions, dosages: [{ time, amount, beforeFood }] } }
 - labOps: { "op": "add" | "remove", "name": "Test name" }
@@ -656,9 +647,6 @@ router.post("/review-followup", async (req, res) => {
       { role: "user", content: userPrompt },
     ];
 
-    console.log("=== [DISCHARGE AI FOLLOW-UP INPUT] ===");
-    console.log("Instruction:", instruction);
-
     let response;
     try {
       response = await aiCompletionWithFallback(followUpMessages, {
@@ -726,10 +714,12 @@ router.post("/review-followup", async (req, res) => {
       }
     }
 
+    const notFound = [];
     const medicines = applyMedicineOps(
       chart.medicines,
       delta.medicineOps,
       delta.clearReviewMedicines,
+      notFound,
     );
     const labTests = applyLabOps(
       chart.labTests,
@@ -748,9 +738,10 @@ router.post("/review-followup", async (req, res) => {
       labTests,
       labTestsToApply: labTests,
       dischargeFields,
-      assistantReply:
-        String(delta.assistantReply || "").trim() ||
-        "Updated discharge medications, labs, and instructions.",
+      assistantReply: notFound.length
+        ? missingMessage(notFound)
+        : String(delta.assistantReply || "").trim() ||
+          "Updated discharge medications, labs, and instructions.",
     };
 
     return res.json(result);
@@ -797,7 +788,7 @@ router.post("/document-edit", async (req, res) => {
         format: s.format === "html" ? "html" : "text",
         content: String(s.content || "").slice(
           0,
-          s.format === "html" ? 20000 : 6000,
+          60000,
         ),
       }));
     const focus =
@@ -905,22 +896,29 @@ Return the minimal JSON patch.`;
     }
 
     console.log(
-      `[discharge document-edit] "${instruction.trim().slice(0, 80)}" focus=${
+      `[discharge document-edit] focus=${
         focus || "-"
       } sectionOps ${Array.isArray(rawSectionOps) ? rawSectionOps.length : 0}→${
         sectionOps.length
       } meds ${medicineOps.length} labs ${labOps.length}`,
     );
 
+    const notFound = [];
+    const nextMedicines = applyMedicineOps(medicines, medicineOps, false, notFound);
+    const nextLabs = applyLabOps(labTests, labOps);
+    const changed = (before, after) =>
+      JSON.stringify(Array.isArray(before) ? before : []) !== JSON.stringify(after);
+
     return res.json({
-      assistantReply:
-        String(delta.assistantReply || "").trim() || "Updated the document.",
+      assistantReply: notFound.length
+        ? missingMessage(notFound)
+        : String(delta.assistantReply || "").trim() || "Updated the document.",
       sectionOps,
       fieldOps,
-      medicinesChanged: medicineOps.length > 0,
-      labsChanged: labOps.length > 0,
-      medicines: applyMedicineOps(medicines, medicineOps),
-      labTests: applyLabOps(labTests, labOps),
+      medicinesChanged: changed(medicines, nextMedicines),
+      labsChanged: changed(labTests, nextLabs),
+      medicines: nextMedicines,
+      labTests: nextLabs,
     });
   } catch (error) {
     console.error("Unexpected error in discharge document-edit:", error);
@@ -929,6 +927,13 @@ Return the minimal JSON patch.`;
       .json({ error: error?.message || "Internal server error" });
   }
 });
+
+/** Every abnormal value, then a few normal ones for context. */
+function keyLabLines(lines) {
+  const abnormal = lines.filter((line) => line.endsWith("[ABNORMAL]"));
+  const others = lines.filter((line) => !line.endsWith("[ABNORMAL]"));
+  return [...abnormal, ...others.slice(0, 30)].join("\n");
+}
 
 function isEmptyGeneratedSection(content) {
   const text = String(content || "")
@@ -1211,7 +1216,7 @@ ${JSON.stringify(removedLines)}
       .slice(0, 40);
 
     const prompt = `You are a chief clinical scribe at an Indian hospital.
-Analyze the following inpatient hospitalization record for ${patient.name || "Patient"}, ${patient.age || ""} y/o ${patient.gender || ""}.
+Analyze the following inpatient hospitalization record for the patient, ${patient.age || ""} y/o ${patient.gender || ""}.
 Admitted on: ${patient.admissionDate || "N/A"}.
 
 CLINICAL STAY DATA:
@@ -1226,7 +1231,7 @@ ${doctorNotes || "No notes"}
 - Nurse Care Notes:
 ${nurseNotes || "No notes"}
 - Key Lab Findings:
-${labHighlights.slice(0, 20).join("\n") || "No abnormal labs"}
+${keyLabLines(labHighlights) || "No lab results available here (do not state that results were normal)"}
 - Radiology & Imaging Studies:
 ${radiologyHighlights.join("\n") || "No imaging studies"}
 - Outside reports the patient brought (already read from the PDFs; not billed here):

@@ -1,11 +1,16 @@
+const { staffName } = require("../utils/staffName");
+const { normalizeRole } = require("../config/rolePermissions");
+const { isStaleChart } = require("../utils/staleChart");
 const express = require("express");
+const { keepBilling } = require("../utils/serviceBills");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
 const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
-const { admitPatient, updateEraChart } = require("../utils/admitPatient");
+const { admitPatient, updateEraChart, wardFor } = require("../utils/admitPatient");
+const { billProblem, findFinalBill, saveReceipt, stayMoney } = require("../utils/finalBill");
 const { claimBed, releaseBed } = require("../utils/bedAllocation");
-const { localYmd, localHm } = require("../utils/localDate");
+const { isDay, localYmd, localHm } = require("../utils/localDate");
 const { isClinicalMode } = require("../utils/clinicalMode");
 const {
   normalizeId,
@@ -37,6 +42,8 @@ function buildWardAdmissionFilter(wardId, wardName) {
   if (id) or.push({ wardId: id });
   if (name) {
     or.push({
+      // Two wards may share a name; the name only decides for old stays without an id.
+      ...(id ? { wardId: { $in: ["", null] } } : {}),
       wardName: { $regex: `^${escapeRegex(name)}$`, $options: "i" },
     });
   }
@@ -53,7 +60,7 @@ function normalizeWardName(name) {
 function admissionRowMatchesWard(row, ward) {
   const rowId = row?.wardId && String(row.wardId).trim();
   const wardId = ward?.wardId && String(ward.wardId).trim();
-  if (rowId && wardId && rowId === wardId) return true;
+  if (rowId && wardId) return rowId === wardId;
   const rowName = normalizeWardName(row?.wardName);
   const wardName = normalizeWardName(ward?.wardName);
   return Boolean(rowName && wardName && rowName === wardName);
@@ -125,6 +132,61 @@ async function countActiveCensusAdmissions(IPAdmission, Patient, filter) {
   return result[0]?.total ?? 0;
 }
 
+/** Stays that ended without a final bill (a doctor or nurse discharged them). */
+async function unbilledStays(tenantDb, hospitalId) {
+  const stays = await tenantDb
+    .model("IPAdmission")
+    .find({
+      hospitalId,
+      patient_status: "Discharged",
+      paymentStatus: { $in: ["", "pending", null] },
+    })
+    .select("UMRNo createdAt")
+    .lean();
+  if (!stays.length) return [];
+  const bills = await tenantDb
+    .model("AdvanceReceipt")
+    .find({
+      hospitalId,
+      receiptType: "Final Bill",
+      patientId: { $in: stays.map((stay) => stay.UMRNo) },
+    })
+    .select("admissionId patientId createdAt")
+    .lean();
+  // Older bills did not keep the stay, so go by patient and date for those.
+  return stays
+    .filter(
+      (stay) =>
+        !bills.some((bill) =>
+          bill.admissionId
+            ? bill.admissionId === String(stay._id)
+            : bill.patientId === stay.UMRNo && bill.createdAt >= stay.createdAt,
+        ),
+    )
+    .map((stay) => stay._id);
+}
+
+/** For each refused visit, the patient's next stay after it (they came back). */
+async function staysAfter(IPAdmission, hospitalId, visits) {
+  const later = await IPAdmission.find({
+    hospitalId,
+    patientId: { $in: visits.map((visit) => visit.patientId) },
+  })
+    .select("patientId ipNumber patient_status admissionDate createdAt")
+    .sort({ createdAt: 1 })
+    .lean();
+  return new Map(
+    visits.map((visit) => [
+      String(visit._id),
+      later.find(
+        (stay) =>
+          String(stay.patientId) === String(visit.patientId) &&
+          stay.createdAt > visit.createdAt,
+      ) || null,
+    ]),
+  );
+}
+
 async function appendDoctorAdmissionScope(req, Patient, andConditions) {
   const {
     resolveRequestDoctorIds,
@@ -148,6 +210,21 @@ async function appendDoctorAdmissionScope(req, Patient, andConditions) {
   });
 }
 
+/** Who is shown on the bed: name, age and gender from the patient's own record. */
+async function bedPatient(req, admission) {
+  const person = await req.tenantDb
+    .model("Patient")
+    .findOne({ _id: admission.patientId, hospitalId: req.hospitalId })
+    .select("name age gender")
+    .lean();
+  return { name: admission.patientName, ...person, UMRNo: admission.UMRNo };
+}
+
+const canBill = (req) =>
+  ["SuperAdmin", "Admin", "Accountant", "Receptionist", "PRO"].includes(
+    normalizeRole(req.user?.type),
+  );
+
 /**
  * POST /api/ip-admissions
  * Admit a patient to Inpatient (Ward/Bed)
@@ -170,7 +247,9 @@ router.post("/", async (req, res) => {
 /**
  * GET /api/ip-admissions
  * IPD roster — one row per IPAdmission stay, with optional patient enrichment.
- * Query: page, limit, search, fromDate, toDate, status (Admitted|Discharged|all)
+ * Query: page, limit, search, fromDate, toDate,
+ * status (Admitted|Discharged|Refused Admission|all),
+ * bill=missing (with status=Discharged: only stays still without a final bill)
  */
 router.get("/", async (req, res) => {
   try {
@@ -204,6 +283,12 @@ router.get("/", async (req, res) => {
       andConditions.push(statusCondition);
     }
 
+    if (req.query.bill === "missing") {
+      andConditions.push({
+        _id: { $in: await unbilledStays(req.tenantDb, hospitalObjectId) },
+      });
+    }
+
     const wardFilter = buildWardAdmissionFilter(wardId, wardName);
     if (wardFilter) {
       andConditions.push(wardFilter);
@@ -221,7 +306,7 @@ router.get("/", async (req, res) => {
     }
 
     if (search && String(search).trim().length >= 2) {
-      const term = String(search).trim();
+      const term = escapeRegex(String(search).trim());
       andConditions.push({
         $or: [
           { UMRNo: { $regex: term, $options: "i" } },
@@ -265,6 +350,7 @@ router.get("/", async (req, res) => {
       selectedBed: 1,
       dischargeDate: 1,
       dischargedAt: 1,
+      dischargeTo: 1,
       paymentMethod: 1,
       insurance_provider: 1,
       createdAt: 1,
@@ -335,6 +421,10 @@ router.get("/", async (req, res) => {
     const legacyMap = new Map(legacyFlags.map((row) => [String(row._id), row]));
 
     const patientMap = new Map(patients.map((p) => [String(p._id), p]));
+    const laterStays =
+      status === "Refused Admission" && admissions.length
+        ? await staysAfter(IPAdmission, hospitalObjectId, admissions)
+        : new Map();
 
     const rows = admissions
       .map((admission) => {
@@ -366,6 +456,9 @@ router.get("/", async (req, res) => {
           active: resolvedStatus === "Admitted",
           patient_type: "IP",
           admissionId: admission._id,
+          ...(laterStays.has(String(admission._id))
+            ? { laterStay: laterStays.get(String(admission._id)) }
+            : {}),
           _legacyDischarged: legacyDischarged,
         };
       })
@@ -603,6 +696,20 @@ router.get("/:id", async (req, res) => {
  * Update clinical stay charts. Discharge fields and the ERA casualty
  * snapshots are not accepted here.
  */
+const { stayEditRefusal } = require("../utils/recordAccess");
+
+/**
+ * Readings are only ever added, so two people charting at once keeps both.
+ * Returns null when the sender brought nothing new (that would be a removal).
+ */
+function mergeObservations(key, stored, next) {
+  if (key !== "vitals") return null;
+  const plain = JSON.parse(JSON.stringify(stored || []));
+  const seen = new Set(plain.map((row) => JSON.stringify(row)));
+  const added = (next || []).filter((row) => !seen.has(JSON.stringify(row)));
+  return added.length ? [...plain, ...added] : null;
+}
+
 const STAY_PATCH_KEYS = [
   "mlcNo",
   "consultantDoctor",
@@ -614,7 +721,6 @@ const STAY_PATCH_KEYS = [
   "wardName",
   "wardId",
   "selectedBed",
-  "transfers",
   "ernote",
   "consciousness",
   "gcs",
@@ -643,14 +749,22 @@ const STAY_PATCH_KEYS = [
   "claimNumber",
   "preAuthAmount",
   "approvedAmount",
-  "commissionEarnerType",
-  "commissionEarnerId",
-  "commissionEarnerName",
-  "commissionRates",
   "finalBillAmount",
   "discount",
   "insurance",
   "paymentStatus",
+];
+
+// Shared by several staff at once, so a save must not replace entries its
+// sender never saw.
+const SHARED_CHART_KEYS = [
+  "vitals",
+  "doctorNotes",
+  "nurseNotes",
+  "insulinChart",
+  "treatment",
+  "investigations",
+  "procedures",
 ];
 
 /**
@@ -703,6 +817,14 @@ router.put("/:id", async (req, res) => {
       patch.ernote = String(existing.chiefComplaintsPresentIllnessHistory);
     }
 
+    if (!canBill(req)) {
+      for (const key of ["finalBillAmount", "discount", "insurance", "paymentStatus"]) delete patch[key];
+    }
+    const refusal = stayEditRefusal(req, existing, patch);
+    if (refusal) {
+      return res.status(refusal.status).json({ message: refusal.message });
+    }
+
     const clinical = isClinicalMode(req.entitlements);
     const ipProvided =
       clinical &&
@@ -750,24 +872,99 @@ router.put("/:id", async (req, res) => {
       }
     }
 
-    const updated = await IPAdmission.findOneAndUpdate(
-      { _id: existing._id, hospitalId: req.hospitalId },
-      {
-        $set: patch,
-        $unset: {
-          repeatLabs: "",
-          summarySections: "",
-          dischargeMedications: "",
-          chiefComplaintsPresentIllnessHistory: "",
-          systemicExamination: "",
-          provisionalDiagnosis: "",
+    const chartKeys = SHARED_CHART_KEYS.filter((key) => patch[key] !== undefined);
+    const conflict = {
+      message:
+        "Someone else updated this chart. Reload the patient and enter your change again.",
+    };
+
+    // A new ward or bed goes through the same claim as a transfer.
+    const bedChange =
+      existing.patient_status === "Admitted" &&
+      ((patch.wardId !== undefined && patch.wardId !== existing.wardId) ||
+        (patch.selectedBed !== undefined &&
+          String(patch.selectedBed) !== String(existing.selectedBed)));
+    const target = {
+      wardId: patch.wardId ?? existing.wardId,
+      bed: patch.selectedBed ?? existing.selectedBed,
+    };
+    // A new ward starts its own line on the bill, as a transfer does.
+    const newWard =
+      bedChange && patch.wardId && patch.wardId !== existing.wardId
+        ? await wardFor(req.tenantDb, req.hospitalId, patch.wardId)
+        : null;
+    if (newWard) patch.wardName = newWard.wardName;
+    if (bedChange) {
+      const claim = await claimBed(req.tenantDb, req.hospitalId, {
+        ...target,
+        patient: await bedPatient(req, existing),
+      });
+      if (!claim.ok) {
+        return res.status(409).json({ code: "BED_UNAVAILABLE", message: claim.reason });
+      }
+    }
+
+    let updated = null;
+    for (let attempt = 0; attempt < 5 && !updated; attempt += 1) {
+      const current = attempt ? await IPAdmission.findOne(query) : existing;
+      const stored = current.toObject();
+      const changes = { ...patch };
+      for (const key of chartKeys) {
+        if (!isStaleChart(stored[key], patch[key], req.body?.base?.[key])) continue;
+        const merged = req.body?.base
+          ? null
+          : mergeObservations(key, stored[key], patch[key]);
+        if (!merged) return res.status(409).json(conflict);
+        changes[key] = merged;
+      }
+      if (changes.procedures) {
+        changes.procedures = keepBilling(stored.procedures, changes.procedures);
+      }
+      updated = await IPAdmission.findOneAndUpdate(
+        {
+          _id: existing._id,
+          hospitalId: req.hospitalId,
+          // Refuses a save that landed between the check above and this write.
+          ...(chartKeys.length && stored.updatedAt
+            ? { updatedAt: stored.updatedAt }
+            : {}),
         },
-      },
-      { new: true },
-    );
+        {
+          $set: changes,
+          ...(newWard
+            ? {
+                $push: {
+                  transfers: {
+                    wardId: patch.wardId,
+                    wardName: newWard.wardName,
+                    price: Number(newWard.price) || 0,
+                    transferDate: stored.transfers?.length ? localYmd() : stored.admissionDate,
+                  },
+                },
+              }
+            : {}),
+          $unset: {
+            repeatLabs: "",
+            summarySections: "",
+            dischargeMedications: "",
+            chiefComplaintsPresentIllnessHistory: "",
+            systemicExamination: "",
+            provisionalDiagnosis: "",
+          },
+        },
+        { new: true },
+      );
+    }
 
     if (!updated) {
-      return res.status(404).json({ message: "Admission record not found" });
+      return res.status(409).json(conflict);
+    }
+    if (bedChange) {
+      await releaseBed(req.tenantDb, req.hospitalId, {
+        wardId: existing.wardId,
+        bed: existing.selectedBed,
+        umr: existing.UMRNo,
+      });
     }
 
     res.json({
@@ -793,7 +990,8 @@ router.post("/:id/transfer-bed", async (req, res) => {
   try {
     const IPAdmission = req.tenantDb.model("IPAdmission");
     const { id } = req.params;
-    const { toWardId, toWardName, toBed, price, transferDate } = req.body;
+    const { toWardId, toBed } = req.body;
+    const transferDate = String(req.body.transferDate || localYmd()).slice(0, 10);
 
     const query = mongoose.Types.ObjectId.isValid(id)
       ? { $or: [{ _id: id }, { ipNumber: id }], hospitalId: req.hospitalId }
@@ -817,14 +1015,25 @@ router.post("/:id/transfer-bed", async (req, res) => {
         });
     }
 
+    const ward = await wardFor(req.tenantDb, req.hospitalId, toWardId);
+    if (!ward) return res.status(404).json({ message: "Ward not found" });
     const prevWardId = admission.wardId;
     const prevBed = admission.selectedBed;
+    if (prevWardId !== toWardId) {
+      const last = admission.transfers?.[admission.transfers.length - 1]?.transferDate;
+      const earliest = [admission.admissionDate, last].filter(Boolean).map((d) => String(d).slice(0, 10)).sort().pop();
+      if (!isDay(transferDate)) return res.status(400).json({ message: "Enter a valid transfer date" });
+      if (transferDate > localYmd()) return res.status(400).json({ message: "Transfer date cannot be in the future" });
+      if (earliest && transferDate < earliest) {
+        return res.status(400).json({ message: "Transfer date is before the admission or the last transfer" });
+      }
+    }
     const sameBed = prevWardId === toWardId && prevBed === String(toBed);
     if (!sameBed) {
       const claim = await claimBed(req.tenantDb, req.hospitalId, {
         wardId: toWardId,
         bed: toBed,
-        patient: { UMRNo: admission.UMRNo, name: admission.patientName },
+        patient: await bedPatient(req, admission),
       });
       if (!claim.ok) {
         return res
@@ -837,16 +1046,41 @@ router.post("/:id/transfer-bed", async (req, res) => {
     if (prevWardId !== toWardId) {
       admission.transfers.push({
         wardId: toWardId,
-        wardName: toWardName,
-        price: Number(price || 0),
-        transferDate: transferDate || localYmd(),
+        wardName: ward.wardName,
+        price: Number(ward.price) || 0,
+        transferDate,
       });
     }
     admission.wardId = toWardId;
-    admission.wardName = toWardName || admission.wardName;
+    admission.wardName = ward.wardName;
     admission.selectedBed = toBed;
 
-    await admission.save();
+    // Only move a stay that is still admitted and still in the bed we read.
+    const moved = await IPAdmission.updateOne(
+      {
+        _id: admission._id,
+        patient_status: "Admitted",
+        wardId: prevWardId,
+        selectedBed: prevBed,
+      },
+      {
+        $set: {
+          wardId: admission.wardId,
+          wardName: admission.wardName,
+          selectedBed: admission.selectedBed,
+          transfers: admission.toObject().transfers,
+        },
+      },
+    );
+    if (!moved.matchedCount) {
+      if (!sameBed) {
+        const now = await IPAdmission.findById(admission._id).lean();
+        if (now?.patient_status !== "Admitted" || now.wardId !== toWardId || now.selectedBed !== String(toBed)) {
+          await releaseBed(req.tenantDb, req.hospitalId, { wardId: toWardId, bed: toBed, umr: admission.UMRNo });
+        }
+      }
+      return res.status(409).json({ message: "This stay changed. Reload and try the transfer again." });
+    }
     if (!sameBed) {
       await releaseBed(req.tenantDb, req.hospitalId, {
         wardId: prevWardId,
@@ -861,6 +1095,17 @@ router.post("/:id/transfer-bed", async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 });
+
+function billingFields(body, clinicalMode) {
+  const out = {};
+  // "not_applicable" from a clinical screen carries no bill to record.
+  if (body.paymentStatus === "not_applicable" && !clinicalMode) return out;
+  for (const key of ["finalBillAmount", "discount", "insurance"]) {
+    if (body[key] !== undefined) out[key] = Number(body[key]) || 0;
+  }
+  if (body.paymentStatus !== undefined) out.paymentStatus = body.paymentStatus;
+  return out;
+}
 
 /**
  * POST /api/ip-admissions/:id/discharge
@@ -878,6 +1123,9 @@ router.post("/:id/discharge", async (req, res) => {
       body.finalBillAmount = 0;
       body.discount = 0;
       body.insurance = 0;
+    } else if (!canBill(req) && !body.finalBill) {
+      // Doctors and nurses only discharge; the stay waits for the desk's bill.
+      body.paymentStatus = "not_applicable";
     }
     const dischargeDate = body.dischargeDate || localYmd();
     const dischargeTime = body.dischargeTime || localHm();
@@ -889,6 +1137,79 @@ router.post("/:id/discharge", async (req, res) => {
       : { ipNumber: id, hospitalId: req.hospitalId };
 
     const DischargeSummary = req.tenantDb.model("DischargeSummary");
+
+    if (Number(body.discount || 0) < 0 || Number(body.insurance || 0) < 0) {
+      return res.status(400).json({ message: "Discount and insurance must be zero or more" });
+    }
+    const dischargeDay = String(dischargeDate).slice(0, 10);
+    if (!isDay(dischargeDay)) return res.status(400).json({ message: "Enter a valid discharge date" });
+    if (dischargeDay > localYmd()) {
+      return res.status(400).json({ message: "Discharge date cannot be in the future" });
+    }
+    const stay = await IPAdmission.findOne(query).lean();
+    if (stay?.patient_status === "Refused Admission") {
+      return res.status(409).json({
+        message: "This patient was not admitted, so there is nothing to discharge",
+      });
+    }
+    const admittedOn = stay?.admissionDate
+      ? localYmd(new Date(stay.admissionDate))
+      : "";
+    if (admittedOn && String(dischargeDate).slice(0, 10) < admittedOn) {
+      return res.status(400).json({ message: "Discharge date is before the admission date" });
+    }
+    const lastMove = stay?.transfers?.[stay.transfers.length - 1]?.transferDate;
+    if (lastMove && stay.patient_status !== "Discharged" && dischargeDay < String(lastMove).slice(0, 10)) {
+      return res.status(400).json({ message: "Discharge date is before the last ward transfer" });
+    }
+
+    // The final bill is checked before anything changes, so a patient is never
+    // discharged on a bill that then cannot be saved.
+    const bill = isClinicalMode(req.entitlements) ? null : body.finalBill;
+    if (bill && stay) {
+      if (!canBill(req)) {
+        return res.status(403).json({ message: "Only billing staff can make the final bill" });
+      }
+      Object.assign(bill, {
+        receiptType: "Final Bill",
+        type: "advance",
+        visitType: "IP",
+        admissionId: String(stay._id),
+        patientId: stay.UMRNo,
+        dischargeDate: dischargeDay,
+      });
+      const problem = billProblem(bill);
+      if (problem) return res.status(400).json({ message: problem });
+      const settled = await findFinalBill(req.tenantDb, req.hospitalId, stay._id);
+      if (!settled && body.confirmTotals !== true) {
+        const money = await stayMoney({
+          tenantDb: req.tenantDb,
+          hospitalId: req.hospitalId,
+          stay,
+          dischargeDate: stay.patient_status === "Discharged" ? stay.dischargeDate || dischargeDay : dischargeDay,
+        });
+        if (
+          Math.abs(money.total - Number(bill.totalBill || 0)) > 1 ||
+          Math.abs(money.received - Number(bill.totalPaid || 0)) > 1
+        ) {
+          return res.status(409).json({
+            code: "BILL_CHANGED",
+            message: "A bill or payment was added after this page was opened. Check the new amounts and try again.",
+          });
+        }
+      }
+    }
+    const saveFinalBill = async () =>
+      bill
+        ? (
+            await saveReceipt({
+              tenantDb: req.tenantDb,
+              hospitalId: req.hospitalId,
+              user: { ...req.user, name: await staffName(req) },
+              body: bill,
+            })
+          ).receipt
+        : undefined;
 
     // Atomic status flip so two concurrent discharge calls cannot both win.
     const admission = await IPAdmission.findOneAndUpdate(
@@ -902,12 +1223,7 @@ router.post("/:id/discharge", async (req, res) => {
           dischargeCondition,
           dischargeTo,
           dischargeDestination: body.dischargeDestination || dischargeTo,
-          ...(body.finalBillAmount !== undefined && {
-            finalBillAmount: Number(body.finalBillAmount) || 0,
-          }),
-          discount: Number(body.discount) || 0,
-          insurance: Number(body.insurance) || 0,
-          paymentStatus: body.paymentStatus || "settled",
+          ...billingFields(body, isClinicalMode(req.entitlements)),
         },
       },
       { new: true },
@@ -917,10 +1233,53 @@ router.post("/:id/discharge", async (req, res) => {
       if (!existing) {
         return res.status(404).json({ message: "Admission record not found" });
       }
+      const unbilled = ["", "pending", "not_applicable"].includes(
+        String(existing.paymentStatus || "").toLowerCase(),
+      );
+      const finalBill = await saveFinalBill();
+      if (unbilled && (finalBill || Number(body.finalBillAmount) > 0) && canBill(req)) {
+        Object.assign(existing, billingFields(body, isClinicalMode(req.entitlements)));
+        await existing.save();
+      }
+      // Finish anything an earlier, failed attempt left undone.
+      const reused = await IPAdmission.exists({
+        hospitalId: req.hospitalId,
+        wardId: existing.wardId,
+        selectedBed: existing.selectedBed,
+        patient_status: "Admitted",
+      });
+      if (!reused) {
+        await releaseBed(req.tenantDb, req.hospitalId, {
+          wardId: existing.wardId,
+          bed: existing.selectedBed,
+          umr: existing.UMRNo,
+        }).catch((error) => console.error("Discharge bed release failed:", error));
+      }
+      const hasSummary = await DischargeSummary.exists({
+        hospitalId: req.hospitalId,
+        admissionId: existing._id,
+      });
+      if (!hasSummary) {
+        await DischargeSummary.create({
+          hospitalId: req.hospitalId,
+          patientId: existing.patientId,
+          admissionId: existing._id,
+          ipNumber: existing.ipNumber,
+          UMRNo: existing.UMRNo,
+          admissionDate: existing.admissionDate,
+          dischargeDate: existing.dischargeDate,
+          dischargeTime: existing.dischargeTime,
+          dischargeCondition: existing.dischargeCondition,
+          finalDiagnosis: body.finalDiagnosis,
+          hospitalCourse: body.hospitalCourse,
+          dischargeInstructions: body.dischargeInstructions,
+        });
+      }
       return res.json({
         message: "Patient already discharged",
         alreadyDischarged: true,
         admission: existing,
+        finalBill,
       });
     }
 
@@ -929,6 +1288,8 @@ router.post("/:id/discharge", async (req, res) => {
       bed: admission.selectedBed,
       umr: admission.UMRNo,
     }).catch((error) => console.error("Discharge bed release failed:", error));
+
+    const finalBill = await saveFinalBill();
 
     // Only write clinical fields the caller actually sent, so a billing-only
     // discharge never blanks or un-signs the doctor's summary.
@@ -965,8 +1326,14 @@ router.post("/:id/discharge", async (req, res) => {
     if (body.dischargeSummaryType !== undefined)
       summarySet.summaryType = body.dischargeSummaryType;
 
-    let summary = null;
+    // A signed summary stays exactly as the doctor signed it.
+    let summary = await DischargeSummary.findOne({
+      hospitalId: req.hospitalId,
+      admissionId: admission._id,
+      dischargeSummaryStatus: "approved",
+    });
     try {
+      if (!summary)
       summary = await DischargeSummary.findOneAndUpdate(
         { hospitalId: req.hospitalId, admissionId: admission._id },
         { $set: summarySet },
@@ -993,6 +1360,7 @@ router.post("/:id/discharge", async (req, res) => {
       message: "Patient discharged successfully",
       admission,
       dischargeSummary: summary,
+      finalBill,
       patient: patient
         ? presentPatient(patient, { roster: "discharged" })
         : null,

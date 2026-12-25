@@ -108,6 +108,8 @@ const ipAdmissionSchema = new mongoose.Schema(
     dischargeCondition: { type: String },
     dischargeTo: { type: String },
     dischargeDestination: { type: String },
+    /** The refused ER visit this admission was made from, when the patient came back. */
+    refusedAdmissionId: { type: String },
     finalDiagnosis: { type: String },
     dischargeInstructions: { type: String },
     followUpPlan: { type: String },

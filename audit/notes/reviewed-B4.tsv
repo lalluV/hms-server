@@ -1,0 +1,40 @@
+hms-server/middleware/masterData.js	1-30	full	attach master DB helper (no importer check yet)
+hms-server/models/Certificate.js	1-122	full	certificate schema; global unique certificateNumber
+hms-server/models/Consent.js	1-26	full	uploaded consent record
+hms-server/models/ConsentTemplate.js	1-9	full	schemaless consent template; no hospitalId path
+hms-server/models/Diagnostic.js	1-60	full	hospital test catalogue
+hms-server/models/DiagnosticsUser.js	1-15	full	patient-app user, strict:false
+hms-server/models/DischargeSummary.js	1-88	full	discharge summary per admission; no version history
+hms-server/models/MasterDiagnostic.js	1-60	full	platform test catalogue
+hms-server/models/MasterLabItem.js	1-67	full	platform lab item catalogue
+hms-server/models/MasterMedicine.js	1-65	full	platform medicine catalogue
+hms-server/models/MasterParameter.js	1-60	full	platform parameter catalogue
+hms-server/models/Parameter.js	1-51	full	hospital parameter, ranges by male/female/child
+hms-server/models/Stamp.js	1-33	full	stamp image record
+hms-server/routes/certificates.js	1-255	full	certificate CRUD and WhatsApp
+hms-server/routes/consentRoutes.js	1-92	full	consent CRUD
+hms-server/routes/consentTemplateRoutes.js	1-84	full	consent template CRUD
+hms-server/routes/diagnostics.js	1-504	full	hospital test CRUD and search
+hms-server/routes/diagnosticsUsers.js	1-288	full	patient-app login (gated off) and staff CRUD
+hms-server/routes/dischargeDraft.js	1-680	full	discharge summary save/approve/reset/share/public view
+hms-server/routes/dischargeSummary.js	1-371	full	AI discharge HTML and course chat
+hms-server/routes/masterDiagnostics.js	1-397	full	platform tests admin + public search
+hms-server/routes/masterLabItems.js	1-409	full	platform lab items admin + public search
+hms-server/routes/masterMedicines.js	1-391	full	platform medicines admin + public search
+hms-server/routes/masterParameters.js	1-380	full	platform parameters admin + public search
+hms-server/routes/parameterRoutes.js	1-384	full	hospital parameter CRUD
+hms-server/routes/stamps.js	1-147	full	stamp CRUD
+hms-server/routes/upload.js	1-1235	full	R2 uploads, merge, AI extraction, delete-file
+hms-server/services/certificateService.js	1-227	full	certificate numbering, IPD prefill, WhatsApp text
+hms-server/services/labReportScanService.js	1-279	full	AI scan of lab report to form values
+hms-server/services/masterLabCatalogBuilder.js	1-981	full	offline catalogue builder from workbooks
+hms-server/services/masterLabCatalogValidator.js	1-221	full	offline catalogue validator
+hms-server/utils/dischargeSummaryToken.js	1-128	full	HMAC public discharge token
+hms-server/utils/fileMerger.js	1-202	full	merge images/PDFs into one PDF
+hms-server/utils/hydrateDiagnosticParameters.js	1-673	full	parameter refs and live hydration onto tests/receipts
+hms-server/utils/labReportToken.js	1-125	full	HMAC public lab report token
+hms-server/utils/meilisearch.js	1-1220	full	search indexes
+hms-server/utils/prescriptionToken.js	1-160	full	HMAC public prescription token
+hms-server/utils/publicLinks.js	1-47	full	public URL builder
+hms-server/utils/reportDepartments.js	1-29	full	narrative report departments
+hms-server/utils/whatsappCloud.js	1-585	full	Meta WhatsApp sender

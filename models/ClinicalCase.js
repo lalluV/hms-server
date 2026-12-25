@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const clinicalCaseMedicineSchema = new mongoose.Schema(
   {
@@ -53,5 +54,8 @@ clinicalCaseSchema.index(
   { unique: true },
 );
 clinicalCaseSchema.index({ hospitalId: 1, doctorId: 1, visitDate: -1 });
+
+// Belongs to the branch it was made in; without one, to the main branch.
+clinicalCaseSchema.plugin(branchFieldPlugin, { readAll: true });
 
 module.exports = mongoose.model("ClinicalCase", clinicalCaseSchema);

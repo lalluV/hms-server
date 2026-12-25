@@ -1,0 +1,19 @@
+hms-server/middleware/subdomain.js	1-284	full	Resolve tenant hospital from Origin/Referer/Host
+hms-server/routes/dischargeAi.js	1-1482	full	Discharge AI patch, document edit, stay synthesis
+hms-server/routes/docmyndAgent.js	1-102	full	Agent chat + today's OP endpoints
+hms-server/routes/doctorMemory.js	1-86	full	Practice suggestion and memory backfill endpoints
+hms-server/routes/geminiLive.js	1-297	full	Dictation audio transcription (server side, no browser token)
+hms-server/routes/ipdAi.js	1-1182	full	IPD/ERA AI chart patch + merge
+hms-server/routes/opdAi.js	1-870	full	OPD AI chart patch + merge
+hms-server/services/dailyDigestService.js	1-266	full	Daily WhatsApp digest figures and template params
+hms-server/services/pharmacyInvoiceAiService.js	1-360	full	Purchase invoice vision scan, normalisation and master match
+hms-server/utils/aiCompletionWithFallback.js	1-381	full	Gemini primary, OpenAI fallback wrapper
+hms-server/utils/clinicalNoteMatcher.js	1-212	full	Catalog fuzzy matcher (no importer found: dead code)
+hms-server/utils/docmyndAgent.js	1-657	full	Agent LLM tool loop, confirm/cancel path, suggestions
+hms-server/utils/docmyndAgentActions.js	1-1971	full	Agent prepare/execute write actions
+hms-server/utils/docmyndAgentPending.js	1-85	full	In-memory draft store, 10 min TTL
+hms-server/utils/docmyndAgentTools.js	1-1525	full	Role-gated agent read tools and dispatcher
+hms-server/utils/docmyndPrescriptionHelpers.js	1-848	full	Agent medicine/lab parsing, matching, merge, gap nudges
+hms-server/utils/doctorMemory.js	1-1709	full	Similar past-visit search per doctor, suggestion pills, last-visit continue list
+hms-server/utils/ipdAi.js	1-525	full	Note section parse/compose/merge helpers
+hms-server/utils/practiceSuggestLlm.js	1-786	full	LLM generation and cleanup of practice suggestion pills

@@ -1,8 +1,11 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const actionSchema = new mongoose.Schema(
   {
     receiptId: { type: String, required: true },
+    /** Sent by the billing screen, so the same save is never recorded twice. */
+    requestId: { type: String },
     hospitalId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Hospital",
@@ -32,6 +35,30 @@ const actionSchema = new mongoose.Schema(
       bank_transfer: { type: Number, default: 0 },
       cheque: { type: Number, default: 0 },
     },
+    /** Money received (or paid to the supplier) after the bill was raised. */
+    payments: [
+      {
+        _id: false,
+        amount: Number,
+        method: { type: String },
+        /** "patient" when the patient paid part of a bill sent to the insurer. */
+        payer: String,
+        reference: String,
+        paidAt: Date,
+        by: String,
+      },
+    ],
+    /** A cancelled bill stays on record but counts nowhere. */
+    cancelledAt: { type: Date, default: null },
+    cancellation: {
+      reason: String,
+      /** Money given back, and how. */
+      refund: Number,
+      method: { type: String },
+      by: String,
+      /** Payment status before it was cancelled. */
+      statusBefore: String,
+    },
     modifiedBy: [
       {
         user: String,
@@ -42,5 +69,17 @@ const actionSchema = new mongoose.Schema(
   },
   { strict: true, timestamps: true }
 );
+
+actionSchema.index(
+  { hospitalId: 1, receiptId: 1 },
+  { unique: true, partialFilterExpression: { receiptId: { $type: "string" } } },
+);
+
+actionSchema.index(
+  { hospitalId: 1, requestId: 1 },
+  { unique: true, partialFilterExpression: { requestId: { $type: "string" } } },
+);
+
+actionSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Action", actionSchema);

@@ -37,6 +37,9 @@ function requireInsecurePhoneLoginEnabled(req, res, next) {
   return res.status(403).json({ message: "Phone login is not available" });
 }
 
+const loginCodes = new Map();
+const codeKey = (req) => `${req.body?.hospitalId || ""}:${req.body?.phoneNumber}`;
+
 // ========== PUBLIC ROUTES (no auth - for login/registration flow) ==========
 // These must be defined BEFORE router.use(auth)
 // Uses tenantDbFromQuery to get hospitalId from query param or body
@@ -50,7 +53,8 @@ router.post("/send-otp", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, as
       return res.status(400).json({ message: "Phone number is required" });
     }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = require("crypto").randomInt(100000, 1000000).toString();
+    loginCodes.set(codeKey(req), { otp, expires: Date.now() + 5 * 60_000, tries: 0 });
     res.json({
       message: "OTP sent successfully",
       otp: otp, // Remove in production
@@ -71,6 +75,16 @@ router.post("/verify-otp", requireInsecurePhoneLoginEnabled, tenantDbFromQuery, 
         message: "Phone number and OTP are required",
       });
     }
+
+    const issued = loginCodes.get(codeKey(req));
+    if (!issued || issued.expires < Date.now() || issued.tries >= 5) {
+      return res.status(400).json({ message: "Code expired. Request a new one." });
+    }
+    if (issued.otp !== String(otp)) {
+      issued.tries += 1;
+      return res.status(400).json({ message: "Incorrect code" });
+    }
+    loginCodes.delete(codeKey(req));
 
     const DiagnosticsUser = req.tenantDb.model("DiagnosticsUser");
     const query = { phone: phoneNumber };
@@ -186,6 +200,7 @@ const {
   requireModule,
 } = require("../middleware/entitlements");
 router.use(auth);
+router.use(require("../middleware/apiAccess"));
 router.use(loadEntitlements);
 router.use(requireActiveSubscription);
 router.use(requireModule("lab"));

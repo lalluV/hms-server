@@ -49,18 +49,12 @@ const ALL_PERMISSIONS = [
   "self.password.change",
   "self.profile.update",
   "branches.read",
-  "branches.create",
   "branches.update",
-  "branches.delete",
   "activity.read",
 ];
 
-const BRANCH_ADMIN_PERMISSIONS = [
-  "branches.read",
-  "branches.create",
-  "branches.update",
-  "branches.delete",
-];
+/** Adding, closing and deleting branches is done in HMS Admin, not by a hospital. */
+const BRANCH_ADMIN_PERMISSIONS = ["branches.read", "branches.update"];
 
 const ROLE_PERMISSIONS = {
   SuperAdmin: new Set(ALL_PERMISSIONS),
@@ -84,7 +78,7 @@ const ROLE_PERMISSIONS = {
   Receptionist: new Set(["staff.read", "self.password.change", "self.profile.update"]),
   Accountant: new Set(["staff.read", "self.password.change", "self.profile.update"]),
   "HR Manager": new Set(["staff.read", "self.password.change", "self.profile.update"]),
-  "IT Support": new Set(["staff.read", "self.password.change", "self.profile.update"]),
+  "IT Support": new Set(["staff.read", "staff.password.reset", "self.password.change", "self.profile.update"]),
   PRO: new Set(["staff.read", "self.password.change", "self.profile.update"]),
 };
 
@@ -110,6 +104,13 @@ function canManageTargetRole(actorRole, targetRole) {
   return false;
 }
 
+/** IT Support helps people who forgot a password, but never opens an owner's or admin's account. */
+function canResetPasswordOf(actorRole, targetRole) {
+  if (normalizeRole(actorRole) !== "IT Support") return canManageTargetRole(actorRole, targetRole);
+  const target = normalizeRole(targetRole);
+  return ALL_STAFF_ROLES.includes(target) && !["SuperAdmin", "Admin"].includes(target);
+}
+
 function canAssignRole(actorRole, targetRole) {
   const actor = normalizeRole(actorRole);
   const target = normalizeRole(targetRole);
@@ -130,6 +131,7 @@ module.exports = {
   getPermissionsForRole,
   hasPermission,
   canManageTargetRole,
+  canResetPasswordOf,
   canAssignRole,
   allowedAssignableRoles,
 };

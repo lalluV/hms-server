@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { assertFresh } = require("./linkExpiry");
 
 /**
  * Signed, tamper-proof token used to build a public prescription view link.
@@ -142,6 +143,8 @@ function verifyPrescriptionToken(token) {
   if (!payload.h || !payload.p || !payload.r) {
     throw new Error("Invalid token payload.");
   }
+
+  assertFresh(payload.iat);
 
   return {
     hospitalId: payload.h,

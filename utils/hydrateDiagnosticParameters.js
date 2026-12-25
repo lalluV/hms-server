@@ -17,6 +17,7 @@ const RESULT_KEYS = [
   "resultDate",
   "resultBy",
   "isAbnormal",
+  "isCritical",
   "remarks",
 ];
 
@@ -459,6 +460,10 @@ function normalizeReceiptItemsForStorage(items = []) {
   });
 }
 
+function hasReportedResult(param) {
+  return String(param?.result ?? "").trim() !== "";
+}
+
 function mergeLiveOntoReceiptParam(param, liveDoc) {
   const results = pickResultFields(param);
   if (!liveDoc) {
@@ -472,6 +477,27 @@ function mergeLiveOntoReceiptParam(param, liveDoc) {
       normal_range: param.normal_range || {},
       critical_values: param.critical_values || {},
       _live: false,
+    };
+  }
+  // A reported result keeps what it was reported with; catalogue edits only
+  // fill blanks.
+  if (hasReportedResult(param)) {
+    const hasRange = (range) =>
+      Boolean(range?.adult_male || range?.adult_female || range?.child);
+    return {
+      ...param,
+      ...results,
+      parameterId: liveDoc._id,
+      id: String(liveDoc._id),
+      name: param.name || liveDoc.name || "",
+      units: param.units || liveDoc.units || "",
+      normal_range: hasRange(param.normal_range)
+        ? param.normal_range
+        : liveDoc.normal_range || {},
+      critical_values: param.critical_values || liveDoc.critical_values || {},
+      category: param.category || liveDoc.category || "",
+      order: param.order,
+      _live: true,
     };
   }
   return {
@@ -509,6 +535,8 @@ function findLiveParam(
     if (byId.has(key)) return byId.get(key);
     if (byMasterId.has(key)) return byMasterId.get(key);
   }
+  // Guessing by name could relabel a reported result as another analyte.
+  if (hasReportedResult(param)) return null;
   const candidates = [
     String(param.name || "").trim(),
     ...fallbackNames.map((n) => String(n || "").trim()),

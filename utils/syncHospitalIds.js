@@ -4,6 +4,7 @@
  */
 
 const mongoose = require("mongoose");
+const { acrossBranches } = require("./tenantContext");
 
 function normalizeId(value) {
   return String(value || "").trim();
@@ -80,7 +81,7 @@ async function assertIpAvailable(
   const IPAdmission = tenantDb.model("IPAdmission");
   const query = { ...hospitalFilter(hospitalId), ipNumber: ip };
   if (excludeAdmissionId) query._id = { $ne: excludeAdmissionId };
-  const clash = await IPAdmission.findOne(query).select("_id ipNumber").lean();
+  const clash = await acrossBranches(() => IPAdmission.findOne(query).select("_id ipNumber").lean());
   if (clash) return `IP number ${ip} is already used by another admission.`;
   return null;
 }
@@ -102,9 +103,9 @@ async function assertPrescriptionIdAvailable(
   if (excludePrescriptionMongoId) {
     query._id = { $ne: excludePrescriptionMongoId };
   }
-  const clash = await Prescription.findOne(query)
-    .select("_id prescriptionId")
-    .lean();
+  const clash = await acrossBranches(() =>
+    Prescription.findOne(query).select("_id prescriptionId").lean(),
+  );
   if (clash) return `OP number ${id} is already used by another visit.`;
   return null;
 }
@@ -168,7 +169,7 @@ async function syncPatientUmr(
     appointments,
     indents,
     clinicalCases,
-  ] = await Promise.all([
+  ] = await acrossBranches(() => Promise.all([
     updateManySafe(Prescription, patientOrUmrFilter, { $set: { UMRNo: next } }),
     updateManySafe(IPAdmission, patientOrUmrFilter, { $set: { UMRNo: next } }),
     updateManySafe(DischargeSummary, byPatientId, { $set: { UMRNo: next } }),
@@ -232,17 +233,17 @@ async function syncPatientUmr(
           { $set: { umr: next } },
         )
       : Promise.resolve({ modifiedCount: 0 }),
-  ]);
+  ]));
 
   // Ward beds store UMR on the occupied bed slot.
   let beds = { modifiedCount: 0 };
   if (prev) {
-    beds = await updateManySafe(
+    beds = await acrossBranches(() => updateManySafe(
       Ward,
       withHospital(hospitalId, { "beds.UMRNo": prev }),
       { $set: { "beds.$[slot].UMRNo": next } },
       { arrayFilters: [{ "slot.UMRNo": prev }] },
-    );
+    ));
   }
 
   return {

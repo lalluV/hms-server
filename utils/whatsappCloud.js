@@ -77,6 +77,13 @@ const TEMPLATE_CATALOG = {
     defaultLanguage: "en",
     hasUrlButton: false,
   },
+  /** 23 body vars, wording in docs/whatsapp-daily-report.md */
+  daily_report: {
+    envKey: "WHATSAPP_TEMPLATE_DAILY_REPORT",
+    defaultName: "daily_report",
+    defaultLanguage: "en",
+    hasUrlButton: false,
+  },
   /** 19 body vars: hospital, date, gross, 6 streams, expenses, net, 8 counts */
   daily_digest_detailed: {
     envKey: "WHATSAPP_TEMPLATE_DAILY_DIGEST_DETAILED",
@@ -104,6 +111,11 @@ function normalizeDestination(rawPhone) {
 
   if (digits.length === 10) {
     digits = `91${digits}`;
+  }
+
+  // Eleven digits starting 6-9 is a mistyped Indian mobile, not a country code.
+  if (digits.length === 11 && /^[6-9]/.test(digits) && !String(rawPhone).trim().startsWith("+")) {
+    return null;
   }
 
   if (digits.length < 11 || digits.length > 15) {
@@ -333,6 +345,10 @@ async function sendDischargeSummaryWhatsApp({
         buttonUrlSuffix: token,
       });
     } catch (templateErr) {
+      // No answer means the message may already be on its way: do not resend.
+      if (!templateErr.response && !templateErr.status && !templateErr.statusCode) {
+        throw templateErr;
+      }
       console.warn(
         "Discharge summary template failed, falling back to text:",
         templateErr.message,
@@ -480,7 +496,21 @@ async function sendDailyDigestWhatsApp({
   summaryText,
   fullFormattedMessage,
   detailedParams,
+  reportParams,
 }) {
+  // Its wording says what each amount is, so it is used first once approved.
+  if (process.env.WHATSAPP_TEMPLATE_DAILY_REPORT && reportParams) {
+    try {
+      return await sendWhatsAppTemplate({
+        phone,
+        templateKey: "daily_report",
+        bodyParams: reportParams.map((value) => toWhatsAppTemplateParam(value)),
+      });
+    } catch (reportErr) {
+      console.warn("Daily report template failed, falling back:", reportErr.message);
+    }
+  }
+
   // Detailed template: one variable per line, so the message arrives already
   // laid out line by line (no follow-up text needed).
   if (process.env.WHATSAPP_TEMPLATE_DAILY_DIGEST_DETAILED && detailedParams) {
@@ -503,7 +533,7 @@ async function sendDailyDigestWhatsApp({
   const richMessage = fullFormattedMessage || summaryText;
   // Multi-line body for template {{3}} — one metric per line via U+2028
   const templateBody =
-    fullFormattedMessage || summaryText || "Daily digest ready.";
+    fullFormattedMessage || summaryText || "Daily report ready.";
 
   if (process.env.WHATSAPP_TEMPLATE_DAILY_DIGEST) {
     try {

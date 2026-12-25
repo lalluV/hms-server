@@ -145,7 +145,8 @@ async function seedInitialData(connection, hospitalId) {
       }
     }
 
-    if (process.env.SEED_PORTAL_STAFF !== "false") {
+    // Demo accounts have published passwords: only ever seed them on request.
+    if (process.env.SEED_PORTAL_STAFF === "true") {
       const { seedPortalStaffForHospital } = require("./portalStaffSeeder");
       const results = await seedPortalStaffForHospital(hospitalId);
       const created = results.filter((r) => r.action === "created").length;

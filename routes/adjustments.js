@@ -2,6 +2,9 @@ const express = require("express");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { stockScope } = require("../utils/branchScope");
+const { moveStock } = require("../utils/pharmacyStock");
+const { acrossBranches } = require("../utils/tenantContext");
 
 applyTenantEntitlements(router, { moduleKey: "pharmacy" });
 
@@ -14,14 +17,18 @@ function adjustmentLookup(id, hospitalId) {
 }
 
 async function nextReference(Adjustment, hospitalId) {
-  const count = await Adjustment.countDocuments({ hospitalId });
-  return `ADJ-${String(count + 1).padStart(5, "0")}`;
+  // Follow the highest number, not the count, which repeats after a delete.
+  const [last] = await acrossBranches(() =>
+    Adjustment.find({ hospitalId, reference: /^ADJ-\d+$/ }).sort({ reference: -1 }).limit(1).lean(),
+  );
+  const next = Number(last?.reference.slice(4) || 0) + 1;
+  return `ADJ-${String(next).padStart(5, "0")}`;
 }
 
 router.get("/", async (req, res) => {
   try {
     const Adjustment = req.tenantDb.model("Adjustment");
-    const adjustments = await Adjustment.find({ hospitalId: req.hospitalId })
+    const adjustments = await Adjustment.find({ hospitalId: req.hospitalId, module: { $ne: "lab" } })
       .sort({ createdAt: -1 })
       .lean();
     res.json(adjustments);
@@ -45,8 +52,28 @@ router.get("/:id", async (req, res) => {
   }
 });
 
+/** Counted lines name a batch and how far its stock moves. */
+const adjustmentMoves = (items = []) =>
+  items.map((i) => ({
+    item_code: i.item_code,
+    name: i.name || i.description,
+    batch_no: i.batch_no,
+    quantity: (i.type === "Deduction" ? -1 : 1) * Math.abs(Number(i.quantities)),
+    allowExpired: true,
+  }));
+
 router.post("/", async (req, res) => {
+  let undoStock = null;
   try {
+    if (req.body.moveStock) {
+      const { filter, where } = await stockScope(req);
+      undoStock = await moveStock(
+        req.tenantDb.model("PharmacyInventory"),
+        filter,
+        adjustmentMoves(req.body.items),
+        where,
+      );
+    }
     const Adjustment = req.tenantDb.model("Adjustment");
     const reference =
       req.body.reference ||
@@ -59,7 +86,8 @@ router.post("/", async (req, res) => {
     const saved = await adjustment.save();
     res.status(201).json(saved);
   } catch (error) {
-    res.status(400).json({ message: error.message });
+    if (undoStock) await undoStock().catch((e) => console.error("Undo after a failed adjustment did not finish:", e.message));
+    res.status(error.status || 400).json({ message: error.message });
   }
 });
 

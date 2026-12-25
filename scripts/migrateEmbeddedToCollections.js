@@ -57,7 +57,7 @@ async function migrateConnection(conn, label) {
             prescriptionId: rxId,
           },
           {
-            $set: {
+            $setOnInsert: {
               prescriptionId: rxId,
               hospitalId: patient.hospitalId,
               patientId: patient._id,
@@ -125,7 +125,7 @@ async function migrateConnection(conn, label) {
           $or: [{ ipNumber }, { patientId: patient._id }],
         },
         {
-          $set: {
+          $setOnInsert: {
             ipNumber,
             hospitalId: patient.hospitalId,
             patientId: patient._id,

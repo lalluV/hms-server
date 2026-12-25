@@ -26,6 +26,7 @@ function createRateLimiter(options = {}) {
     keyGenerator = defaultKey,
     maxKeys = 100_000,
     skip = null,
+    skipSuccessfulRequests = false,
   } = options;
 
   // key -> { count, resetAt }
@@ -56,6 +57,11 @@ function createRateLimiter(options = {}) {
     }
 
     entry.count += 1;
+    if (skipSuccessfulRequests) {
+      res.on?.("finish", () => {
+        if (res.statusCode < 400 && entry.count > 0) entry.count -= 1;
+      });
+    }
     const remaining = Math.max(0, max - entry.count);
     res.setHeader("RateLimit-Limit", max);
     res.setHeader("RateLimit-Remaining", remaining);

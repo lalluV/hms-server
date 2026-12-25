@@ -1,146 +1,120 @@
 const express = require("express");
 const router = express.Router();
+const { byIdOr } = require("../utils/reference");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
+const { handle, refuse } = require("../utils/routeHelpers");
+const { escapeRegex } = require("../utils/text");
+const { isWebLink } = require("../utils/hospitalDetails");
+const { staffName } = require("../utils/staffName");
+const { recordActivity } = require("../middleware/activityLogger");
 
 applyTenantEntitlements(router, { moduleKey: "stamps" });
 
-// Get all stamps
-router.get("/", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamps = await Stamp.find({ hospitalId: req.hospitalId }).sort({
-      createdAt: -1,
-    });
-    res.json(stamps);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
+const DEPARTMENTS = [
+  "Cardiology", "Neurology", "Orthopedics", "Pediatrics", "Emergency",
+  "Radiology", "Laboratory", "Pharmacy", "Administration", "General",
+];
+const CATEGORIES = ["hospital", "department", "specialty", "approval", "verification"];
+const text = (value) => (["string", "number"].includes(typeof value) ? String(value).trim().replace(/\s+/g, " ") : "");
+
+/** Checks a stamp. With `current`, only what is being changed is checked. */
+async function readStamp(req, current = null) {
+  const body = req.body || {};
+  const out = {};
+  const errors = {};
+  const has = (key) => !current || body[key] !== undefined;
+  const same = (key) => current && text(body[key]) === text(current[key]);
+  if (has("name")) {
+    out.name = text(body.name);
+    if (!out.name) errors.name = "Enter a name for the stamp";
+    else if (out.name.length > 80) errors.name = "The name is too long";
   }
-});
+  if (body.description !== undefined) {
+    out.description = text(body.description);
+    if (out.description.length > 200) errors.description = "The description is too long";
+  }
+  for (const [key, list, message] of [["department", DEPARTMENTS, "Choose a department"], ["category", CATEGORIES, "Choose a type"]]) {
+    if (!has(key)) continue;
+    out[key] = text(body[key]);
+    if (!list.includes(out[key]) && !same(key)) errors[key] = message;
+  }
+  if (has("imageUrl")) {
+    out.imageUrl = text(body.imageUrl);
+    if (!same("imageUrl") && !isWebLink(out.imageUrl)) errors.imageUrl = "Upload the stamp picture";
+  }
+  if (body.isActive !== undefined) {
+    if (typeof body.isActive === "boolean") out.isActive = body.isActive;
+    else errors.isActive = "Choose on or off";
+  }
+  if (Object.keys(errors).length) throw refuse(400, Object.values(errors).join(". "), { errors });
+  if (out.name && !same("name")) {
+    const taken = await req.tenantDb.model("Stamp").exists({
+      hospitalId: req.hospitalId,
+      name: { $regex: `^${escapeRegex(out.name)}$`, $options: "i" },
+      ...(current ? { _id: { $ne: current._id } } : {}),
+    });
+    if (taken) throw refuse(409, "Another stamp already has this name", { errors: { name: "Another stamp already has this name" } });
+  }
+  return out;
+}
+
+async function findStamp(req) {
+  const stamp = await req.tenantDb.model("Stamp").findOne(byIdOr("id", req.params.id, req.hospitalId));
+  if (!stamp) throw refuse(404, "Stamp not found");
+  return stamp;
+}
+
+const log = (req, action, stamp) =>
+  recordActivity(req, { area: "Stamp", action, recordId: String(stamp._id), detail: `${stamp.name}, ${stamp.department}` });
+const list = (req, filter = {}) =>
+  req.tenantDb.model("Stamp").find({ hospitalId: req.hospitalId, ...filter }).sort({ createdAt: -1 });
+
+router.get("/", handle("The stamps could not be loaded.", async (req, res) => res.json(await list(req))));
 
 // Static path segments must be registered before /:id
-router.get("/department/:department", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamps = await Stamp.find({
-      department: req.params.department,
-      isActive: true,
-      hospitalId: req.hospitalId,
-    }).sort({ createdAt: -1 });
-    res.json(stamps);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.get("/department/:department", handle("The stamps could not be loaded.", async (req, res) =>
+  res.json(await list(req, { department: req.params.department, isActive: true }))));
 
-router.get("/category/:category", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamps = await Stamp.find({
-      category: req.params.category,
-      isActive: true,
-      hospitalId: req.hospitalId,
-    }).sort({ createdAt: -1 });
-    res.json(stamps);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.get("/category/:category", handle("The stamps could not be loaded.", async (req, res) =>
+  res.json(await list(req, { category: req.params.category, isActive: true }))));
 
-// Get stamp by ID
-router.get("/:id", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamp = await Stamp.findOne({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!stamp) {
-      return res.status(404).json({ message: "Stamp not found" });
-    }
-    res.json(stamp);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.get("/:id", handle("The stamp could not be loaded.", async (req, res) => res.json(await findStamp(req))));
 
-// Create new stamp
-router.post("/", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stampId = "STAMP" + Math.random().toString().slice(2, 9);
-    const stampData = {
-      ...req.body,
-      id: stampId,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      hospitalId: req.hospitalId,
-    };
+router.post("/", handle("The stamp could not be saved.", async (req, res) => {
+  const values = await readStamp(req);
+  const stamp = await req.tenantDb.model("Stamp").create({
+    ...values,
+    id: `STAMP${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    createdBy: await staffName(req),
+    hospitalId: req.hospitalId,
+  });
+  await log(req, "Stamp added", stamp);
+  res.status(201).json(stamp);
+}));
 
-    const stamp = new Stamp(stampData);
-    const newStamp = await stamp.save();
-    res.status(201).json(newStamp);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
+router.put("/:id/toggle", handle("The stamp could not be changed.", async (req, res) => {
+  const stamp = await findStamp(req);
+  // The screen says which way, so two clicks cannot undo each other.
+  stamp.isActive = typeof req.body?.isActive === "boolean" ? req.body.isActive : !stamp.isActive;
+  await stamp.save();
+  await log(req, stamp.isActive ? "Stamp turned on" : "Stamp turned off", stamp);
+  res.json(stamp);
+}));
 
-// Update stamp
-router.put("/:id", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamp = await Stamp.findOneAndUpdate(
-      { id: req.params.id, hospitalId: req.hospitalId },
-      { ...req.body, updatedAt: new Date() },
-      { new: true, runValidators: true }
-    );
+router.put("/:id", handle("The stamp could not be saved.", async (req, res) => {
+  const stamp = await findStamp(req);
+  stamp.set(await readStamp(req, stamp));
+  const changed = stamp.isModified();
+  await stamp.save();
+  if (changed) await log(req, "Stamp changed", stamp);
+  res.json(stamp);
+}));
 
-    if (!stamp) {
-      return res.status(404).json({ message: "Stamp not found" });
-    }
-
-    res.json(stamp);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
-
-// Delete stamp
-router.delete("/:id", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamp = await Stamp.findOneAndDelete({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!stamp) {
-      return res.status(404).json({ message: "Stamp not found" });
-    }
-    res.json({ message: "Stamp deleted successfully" });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
-
-// Toggle stamp active status
-router.put("/:id/toggle", async (req, res) => {
-  try {
-    const Stamp = req.tenantDb.model("Stamp");
-    const stamp = await Stamp.findOne({
-      id: req.params.id,
-      hospitalId: req.hospitalId,
-    });
-    if (!stamp) {
-      return res.status(404).json({ message: "Stamp not found" });
-    }
-
-    stamp.isActive = !stamp.isActive;
-    stamp.updatedAt = new Date();
-    await stamp.save();
-
-    res.json(stamp);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
+router.delete("/:id", handle("The stamp could not be deleted.", async (req, res) => {
+  const stamp = await findStamp(req);
+  await stamp.deleteOne();
+  await log(req, "Stamp deleted", stamp);
+  res.json({ message: "Stamp deleted" });
+}));
 
 module.exports = router;

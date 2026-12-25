@@ -1,7 +1,16 @@
+const { writeAuditLog } = require("../utils/auditLog");
+const { claim } = require("../utils/inFlight");
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { localYmd } = require("../utils/localDate");
+const { localYmd, rangeStart, rangeEnd } = require("../utils/localDate");
+const { raisedBy, staffName } = require("../utils/staffName");
+const {
+  checkPatientDetails,
+  findSamePatient,
+  patientSearchQuery,
+  phoneVariants,
+} = require("../utils/patientDetails");
 const { normalizeRole } = require("../config/rolePermissions");
 const {
   resolveRequestDoctorIds,
@@ -14,8 +23,9 @@ const {
 const {
   calculateBillBreakdown,
   calculateInsuranceCoverage,
-  calculateTotalAdvance,
 } = require("../utils/insuranceCalculation");
+const { receivedForStay } = require("../utils/stayCharges");
+const { insurerShare } = require("../services/insuranceClaims");
 const {
   extractSubdomain,
   requireSubdomain,
@@ -29,6 +39,7 @@ const {
   listPublicConsultantDoctors,
   findActiveConsultantDoctor,
   createPublicOpVisit,
+  addReturningPatientToToday,
   buildTrustedPublicPatientDoc,
   toPublicRegistrationResponse,
   normalizeName,
@@ -53,7 +64,29 @@ const {
   syncPatientUmr,
 } = require("../utils/syncHospitalIds");
 const { isClinicalMode } = require("../utils/clinicalMode");
+const { deletePatientIfUnused } = require("../utils/deletePatient");
+const { acrossBranches, runWithTenantScope } = require("../utils/tenantContext");
+const { branchRule, getHospitalBranches, otherBranchName } = require("../utils/branchScope");
+const { seenHere } = require("../utils/branchPatients");
 const mongoose = require("mongoose");
+
+/**
+ * Patients of the chosen branch who are in a bed of another one. Here they are
+ * treated as outpatients, and the screen says where they are admitted.
+ */
+async function admittedElsewhere(req, ids) {
+  if (!req.branch || !ids.length) return new Map();
+  const open = await acrossBranches(() => loadOpenAdmissionMap(req.tenantDb.model("IPAdmission"), req.hospitalId, ids));
+  return new Map(
+    [...open]
+      .map(([id, stay]) => [id, { branch: otherBranchName(stay.branchId), wardName: stay.wardName || "" }])
+      .filter(([, stay]) => stay.branch),
+  );
+}
+
+const matchedOnlyByPhone = (patient, ref) =>
+  String(patient.phone || "") === String(ref) &&
+  String(patient.UMRNo || "") !== String(ref);
 
 async function findPatientByIdOrUMR(Patient, idOrUmr, hospitalId) {
   if (!idOrUmr) return null;
@@ -149,6 +182,41 @@ async function findPatientByIdOrUMR(Patient, idOrUmr, hospitalId) {
   return patient;
 }
 
+const openBranches = async (connection, hospitalId) =>
+  (connection ? await getHospitalBranches(connection, hospitalId) : []).filter((b) => b.active !== false);
+
+/** The patient says which branch they are coming to; the visit joins that queue. */
+async function publicBranch(req, res, next) {
+  try {
+    const connection = await getTenantConnection(req.hospitalId);
+    const open = await openBranches(connection, req.hospitalId);
+    if (open.length < 2) return next();
+    const branch = open.find((b) => String(b._id) === String(req.body?.branchId || ""));
+    if (!branch) {
+      return res.status(400).json({
+        message: "Please correct the highlighted fields.",
+        errors: { branchId: "Choose the branch you will visit" },
+      });
+    }
+    return runWithTenantScope(
+      {
+        hospitalId: String(req.hospitalId),
+        connection,
+        enforce: false,
+        branches: open,
+        branchId: branch._id,
+        branchRule: branchRule([branch]),
+        mainBranchId: open.find((b) => b.isDefault)?._id,
+        severalBranches: true,
+      },
+      () => next(),
+    );
+  } catch (error) {
+    console.error("Public registration branch:", error.message);
+    return res.status(500).json({ message: "Unable to complete registration. Please try again." });
+  }
+}
+
 /**
  * PUBLIC (no auth): hospital branding for the self-registration page.
  * Defined BEFORE applyTenantEntitlements so auth middleware does not apply.
@@ -171,6 +239,8 @@ router.get(
         ? await listPublicConsultantDoctors(connection, req.hospitalId)
         : [];
 
+      const branches = await openBranches(connection, req.hospitalId);
+
       return res.json({
         hospital: {
           name: hospital.name,
@@ -183,6 +253,9 @@ router.get(
           logoUrl: hospital.logoUrl,
         },
         doctors,
+        branches: branches.length > 1
+          ? branches.map((b) => ({ id: String(b._id), name: b.name, address: b.address || "" }))
+          : [],
       });
     } catch (error) {
       console.error("Public OP registration info error:", error);
@@ -201,6 +274,7 @@ router.post(
   "/public/register-op",
   extractSubdomain,
   requireSubdomain,
+  publicBranch,
   async (req, res) => {
     try {
       const rate = checkPublicOpRateLimit(req);
@@ -226,6 +300,12 @@ router.post(
       }
 
       const hospitalId = req.hospitalId;
+      const who = `patient:${hospitalId}:${normalizeName(validated.data.name)}:${validated.data.phone}`;
+      if (!claim(res, who)) {
+        return res
+          .status(409)
+          .json({ message: "This registration is already being saved." });
+      }
       const connection = await getTenantConnection(hospitalId);
       if (!connection) {
         return res
@@ -265,7 +345,7 @@ router.post(
       if (!existing) {
         const phoneMatches = await Patient.find({
           hospitalId,
-          phone: data.phone,
+          phone: { $in: phoneVariants(data.phone) },
         }).limit(25);
 
         existing = phoneMatches.find(
@@ -286,8 +366,16 @@ router.post(
       }
 
       if (existing) {
+        const consultantDoctor = await addReturningPatientToToday(connection, {
+          hospitalId,
+          patient: existing,
+          doctor,
+        });
         return res.json(
-          toPublicRegistrationResponse(existing, { created: false }),
+          toPublicRegistrationResponse(existing, {
+            created: false,
+            consultantDoctor,
+          }),
         );
       }
 
@@ -550,7 +638,10 @@ router.get("/", async (req, res) => {
       }
       andConditions.push({ _id: { $in: objectIds(dischargedIds) } });
     } else if (hasDate) {
-      andConditions.push({ registration_date: dateRange });
+      const registered = {};
+      if (dateStart) registered.$gte = rangeStart(dateStart).toISOString();
+      if (dateEnd) registered.$lte = rangeEnd(dateEnd).toISOString();
+      andConditions.push({ registration_date: registered });
     }
 
     if (paymentMethod || insuranceProviderId || insuranceOnly === "true") {
@@ -580,21 +671,20 @@ router.get("/", async (req, res) => {
       );
     }
 
+    // The list is this branch's own people. A search finds everyone.
+    const here = isGlobalSearch || rosterMode === "IP" || rosterMode === "discharged" ? null : seenHere(req);
+    if (here) andConditions.push(here);
+
     if (isGlobalSearch) {
-      andConditions.push({
-        $or: [
-          { UMRNo: { $regex: searchText, $options: "i" } },
-          { name: { $regex: searchText, $options: "i" } },
-          { phone: { $regex: searchText, $options: "i" } },
-        ],
-      });
+      andConditions.push(patientSearchQuery(searchText));
     }
 
     // Doctors: only assigned consultant patients OR patients with their visit.
     if (isDoctorRole(req)) {
       const doctorIds = await resolveRequestDoctorIds(req);
       const Prescription = req.tenantDb.model("Prescription");
-      const [rxRows, stayRows] = await Promise.all([
+      // Their patients in every branch: the list is kept to this branch above, a search is not.
+      const [rxRows, stayRows] = await acrossBranches(() => Promise.all([
         Prescription.find({
           hospitalId: req.hospitalId,
           doctorId: { $in: doctorIds },
@@ -604,11 +694,12 @@ router.get("/", async (req, res) => {
         IPAdmission.find({
           hospitalId: req.hospitalId,
           doctorId: { $in: doctorIds },
-          patient_status: "Admitted",
+          // Someone who refused may come back to be admitted.
+          patient_status: { $in: ["Admitted", "Refused Admission"] },
         })
           .select("patientId")
           .lean(),
-      ]);
+      ]));
       const visibleIds = objectIds(
         [...rxRows, ...stayRows].map((row) => row.patientId),
       );
@@ -622,14 +713,14 @@ router.get("/", async (req, res) => {
     const query =
       andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
 
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.max(1, parseInt(limit, 10) || 20);
     const skip = (pageNum - 1) * limitNum;
 
     const total = await Patient.countDocuments(query);
 
     const patients = await Patient.find(query)
-      .sort({ registration_date: -1 })
+      .sort({ registration_date: -1, _id: -1 })
       .skip(skip)
       .limit(limitNum);
 
@@ -639,17 +730,18 @@ router.get("/", async (req, res) => {
     const visitMap = new Map();
     if (patientIds.length > 0 || umrNos.length > 0) {
       const Prescription = req.tenantDb.model("Prescription");
-      const todayStr = dayjs().format("YYYY-MM-DD");
+      const todayStr = localYmd();
 
-      const rxList = await Prescription.find({
+      // The last visit may have been in another branch; today's visit is the one here.
+      const rxList = await acrossBranches(() => Prescription.find({
         hospitalId: req.hospitalId,
         $or: [{ patientId: { $in: patientIds } }, { UMRNo: { $in: umrNos } }],
       })
         .select(
-          "patientId UMRNo prescriptionId doctorId doctorName consultantDoctor date createdAt medicineData diagnosticData symptoms provisionalDiagnosis paymentMethod insurance_provider insurance_providerId policy_number coPayPercentage coPayLimit coPayType coverage expiry_date",
+          "branchId patientId UMRNo prescriptionId doctorId doctorName consultantDoctor date createdAt medicineData diagnosticData symptoms provisionalDiagnosis paymentMethod insurance_provider insurance_providerId policy_number coPayPercentage coPayLimit coPayType coverage expiry_date",
         )
         .sort({ createdAt: -1, date: -1 })
-        .lean();
+        .lean());
 
       for (const rx of rxList) {
         const pKey1 = rx.patientId ? String(rx.patientId) : null;
@@ -657,9 +749,10 @@ router.get("/", async (req, res) => {
 
         const rxDateStr = String(rx.date || "").slice(0, 10);
         const rxCreatedStr = rx.createdAt
-          ? new Date(rx.createdAt).toISOString().slice(0, 10)
+          ? localYmd(new Date(rx.createdAt))
           : "";
-        const isToday = rxDateStr === todayStr || rxCreatedStr === todayStr;
+        const isToday =
+          (rxDateStr === todayStr || rxCreatedStr === todayStr) && !(req.branch && otherBranchName(rx.branchId));
 
         const keys = [pKey1, pKey2].filter(Boolean);
         for (const k of keys) {
@@ -707,6 +800,8 @@ router.get("/", async (req, res) => {
       patientIds,
     );
 
+    const elsewhere = await admittedElsewhere(req, patientIds);
+
     const formattedPatients = patients.map((patient) => {
       const pObj = presentPatient(patient, {
         admission: admissionMap.get(String(patient._id)) || null,
@@ -719,6 +814,7 @@ router.get("/", async (req, res) => {
 
       return {
         ...pObj,
+        admittedElsewhere: elsewhere.get(String(patient._id)) || null,
         registration_date: patient.registration_date || "",
         consultantDoctor:
           pObj.consultantDoctor || rxInfo.lastDoctorName || "",
@@ -766,7 +862,7 @@ router.get("/phone/:phoneNumber", async (req, res) => {
   try {
     const Patient = req.tenantDb.model("Patient");
     const query = {
-      phone: req.params.phoneNumber,
+      phone: { $in: phoneVariants(req.params.phoneNumber) },
       hospitalId: req.hospitalId,
     };
     const patients = await Patient.find(query);
@@ -789,12 +885,14 @@ router.get("/phone/:phoneNumber", async (req, res) => {
       req.hospitalId,
       rows.map((row) => row._id),
     );
+    const elsewhere = await admittedElsewhere(req, rows.map((row) => row._id));
     res.json(
-      rows.map((row) =>
-        presentPatient(row, {
+      rows.map((row) => ({
+        ...presentPatient(row, {
           admission: openMap.get(String(row._id)) || null,
         }),
-      ),
+        admittedElsewhere: elsewhere.get(String(row._id)) || null,
+      })),
     );
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -818,7 +916,7 @@ router.post("/:id/outside-reports", async (req, res) => {
     const Patient = req.tenantDb.model("Patient");
     const patient = await findPatientByIdOrUMR(Patient, req.params.id, req.hospitalId);
     if (!patient) return res.status(404).json({ message: "Patient not found" });
-    const { url, name, department, reportDate, notes, uploadedBy } = req.body || {};
+    const { url, name, department, reportDate, notes } = req.body || {};
     if (!url) return res.status(400).json({ message: "File url is required" });
     const entry = {
       id: `out-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -827,7 +925,7 @@ router.post("/:id/outside-reports", async (req, res) => {
       department: String(department || "Other"),
       reportDate: String(reportDate || ""),
       notes: String(notes || ""),
-      uploadedBy: String(uploadedBy || ""),
+      uploadedBy: await staffName(req),
       uploadedAt: new Date().toISOString(),
     };
     await Patient.updateOne(
@@ -845,10 +943,22 @@ router.delete("/:id/outside-reports/:reportId", async (req, res) => {
     const Patient = req.tenantDb.model("Patient");
     const patient = await findPatientByIdOrUMR(Patient, req.params.id, req.hospitalId);
     if (!patient) return res.status(404).json({ message: "Patient not found" });
+    const removed = (patient.outsideReports || []).find(
+      (row) => row.id === req.params.reportId,
+    );
     await Patient.updateOne(
       { _id: patient._id },
       { $pull: { outsideReports: { id: req.params.reportId } } },
     );
+    // Keep a trace of what was taken off the chart, and by whom.
+    if (removed) {
+      await writeAuditLog(req, "outsideReport.removed", null, {
+        patientId: patient.UMRNo,
+        reportId: removed.id,
+        name: removed.name,
+        url: removed.url,
+      });
+    }
     res.json({ success: true });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -889,17 +999,20 @@ router.get("/:id", async (req, res) => {
     if (!open && latestDischarged) {
       attachLatestDischargedStay(view, latestDischarged);
     }
+    if (!open && patient._id) {
+      view.admittedElsewhere = (await admittedElsewhere(req, [patient._id])).get(String(patient._id)) || null;
+    }
     if (blockInpatientRecordAccess(req, res, view)) return;
     if (isDoctorRole(req)) {
       const doctorIds = await resolveRequestDoctorIds(req);
-      const prescriptions = await req.tenantDb
+      const prescriptions = await acrossBranches(() => req.tenantDb
         .model("Prescription")
         .find({
           hospitalId: req.hospitalId,
           $or: [{ patientId: patient._id }, { UMRNo: patient.UMRNo }],
         })
         .select("doctorId")
-        .lean()
+        .lean())
         .catch(() => []);
       if (!patientVisibleToDoctorIds({ ...view, prescriptions }, doctorIds)) {
         return res.status(403).json({
@@ -982,6 +1095,25 @@ router.post("/", async (req, res) => {
       return res.status(result.httpStatus).json(result.payload);
     }
 
+    const { person, errors, message } = checkPatientDetails(req.body);
+    if (message) return res.status(400).json({ message, errors });
+
+    const who = `${req.hospitalId}:${normalizeName(person.name)}:${person.phone}`;
+    if (!claim(res, `patient:${who}`)) {
+      return res.status(409).json({ message: "This patient is already being registered." });
+    }
+
+    if (req.body.allowSamePatient !== true) {
+      const matches = await findSamePatient(Patient, req.hospitalId, person);
+      if (matches.length) {
+        return res.status(409).json({
+          code: "PATIENT_EXISTS",
+          message: `${matches[0].name} is already registered with this mobile number (${matches.map((m) => m.UMRNo).join(", ")}).`,
+          matches,
+        });
+      }
+    }
+
     const clinical = isClinicalMode(req.entitlements);
     // Manual hospital UMR / OP No are clinical-mode only.
     // Reception/clinical staff must enter UMR; doctors may omit (auto-generate).
@@ -1036,15 +1168,18 @@ router.post("/", async (req, res) => {
       }
     }
 
-    const patient = new Patient(
-      pickPerson(req.body, {
-        hospitalId: req.hospitalId,
-        ...(requestedUmr ? { UMRNo: requestedUmr } : {}),
-      }),
-    );
+    const patient = new Patient({
+      ...person,
+      hospitalId: req.hospitalId,
+      registered_by: await staffName(req),
+      registration_date: new Date().toISOString(),
+      modifiedBy: await raisedBy(req),
+      ...(requestedUmr ? { UMRNo: requestedUmr } : {}),
+    });
     const newPatient = await patient.save();
 
     let initialVisit = null;
+    let visitFailed = false;
     try {
       const Prescription = req.tenantDb.model("Prescription");
 
@@ -1078,6 +1213,7 @@ router.post("/", async (req, res) => {
         initialVisit = doc.toObject ? doc.toObject() : doc;
       }
     } catch (visitErr) {
+      visitFailed = true;
       console.warn(
         "OP patient created but initial visit failed:",
         visitErr?.message || visitErr,
@@ -1087,6 +1223,7 @@ router.post("/", async (req, res) => {
     res.status(201).json({
       ...presentPatient(newPatient),
       initialVisit,
+      visitFailed,
       initialAdmission: null,
     });
   } catch (error) {
@@ -1119,7 +1256,7 @@ router.put("/:id", async (req, res) => {
       req.params.id,
       req.hospitalId,
     );
-    if (!existingPatient) {
+    if (!existingPatient || matchedOnlyByPhone(existingPatient, req.params.id)) {
       return res.status(404).json({ message: "Patient not found" });
     }
     const requestedType =
@@ -1155,8 +1292,12 @@ router.put("/:id", async (req, res) => {
       );
     }
 
-    const body = pickPerson(req.body || {});
-    const patientFields = body;
+    const {
+      person: patientFields,
+      errors,
+      message,
+    } = checkPatientDetails(req.body, existingPatient);
+    if (message) return res.status(400).json({ message, errors });
     const clinical = isClinicalMode(req.entitlements);
     const umrProvided =
       clinical &&
@@ -1193,7 +1334,10 @@ router.put("/:id", async (req, res) => {
     if (Object.keys(patientFields).length > 0) {
       patient = await Patient.findOneAndUpdate(
         { _id: existingPatient._id, hospitalId: req.hospitalId },
-        { $set: patientFields },
+        {
+          $set: patientFields,
+          $push: { modifiedBy: { $each: await raisedBy(req) } },
+        },
         { new: true, runValidators: true },
       );
       if (!patient) {
@@ -1267,135 +1411,50 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// Delete patient (Admin / Receptionist only — blocked when any bills exist)
+// Delete a registration made by mistake (blocked when the patient has any record)
 router.delete("/:id", async (req, res) => {
   try {
     const role = normalizeRole(req.user?.type);
-    if (role !== "Admin" && role !== "Receptionist") {
+    if (!["SuperAdmin", "Admin", "Receptionist"].includes(role)) {
       return res.status(403).json({
-        message: "Only Admin or Receptionist can delete patients.",
+        message: "Only an admin or receptionist can delete a registration.",
       });
     }
 
     const Patient = req.tenantDb.model("Patient");
-    const existingPatient = await findPatientByIdOrUMR(
+    const patient = await findPatientByIdOrUMR(
       Patient,
       req.params.id,
       req.hospitalId,
     );
-    if (!existingPatient) {
+    if (!patient || matchedOnlyByPhone(patient, req.params.id)) {
       return res.status(404).json({ message: "Patient not found" });
     }
-    if (blockInpatientRecordAccess(req, res, existingPatient)) return;
 
-    const umr = existingPatient.UMRNo;
-    const patientOid = existingPatient._id;
-    const patientOidStr = String(patientOid);
-    const billMatch = {
-      hospitalId: req.hospitalId,
-      $or: [
-        { patientId: patientOid },
-        { patientId: patientOidStr },
-        ...(umr
-          ? [
-              { patientId: umr },
-              { UMRNo: umr },
-              { umrNo: umr },
-              { patientUmr: umr },
-            ]
-          : []),
-      ],
-    };
-
-    const DiagnosticsReceipt = req.tenantDb.model("DiagnosticsReceipt");
-    const PharmacyReceipt = req.tenantDb.model("PharmacyReceipt");
-    const AdvanceReceipt = req.tenantDb.model("AdvanceReceipt");
-
-    const [diagnosticsCount, pharmacyCount, advanceCount] = await Promise.all([
-      DiagnosticsReceipt.countDocuments(billMatch),
-      PharmacyReceipt.countDocuments(billMatch),
-      AdvanceReceipt.countDocuments(billMatch),
-    ]);
-
-    if (diagnosticsCount + pharmacyCount + advanceCount > 0) {
+    const { found, removed, visits } = await deletePatientIfUnused(
+      req.tenantDb,
+      req.hospitalId,
+      patient,
+    );
+    if (found) {
       return res.status(409).json({
-        message:
-          "Cannot delete patient while lab, pharmacy, or advance bills exist. Clear bills first.",
-        bills: {
-          diagnostics: diagnosticsCount,
-          pharmacy: pharmacyCount,
-          advances: advanceCount,
-        },
+        message: `${patient.name} cannot be deleted because there are ${found.join(", ")}.`,
+        found,
       });
     }
-
-    const patient = await Patient.findOneAndDelete({
-      _id: existingPatient._id,
-      hospitalId: req.hospitalId,
-    });
-    if (!patient) {
+    if (!removed) {
       return res.status(404).json({ message: "Patient not found" });
     }
+    await writeAuditLog(req, "patient.deleted", null, {
+      UMRNo: removed.UMRNo,
+      name: removed.name,
+      phone: removed.phone,
+      registration_date: removed.registration_date,
+      visits,
+    });
     res.json({ message: "Patient deleted" });
   } catch (error) {
     res.status(500).json({ message: error.message });
-  }
-});
-
-// Add medical history to patient
-router.post("/:id/medical-history", async (req, res) => {
-  try {
-    const Patient = req.tenantDb.model("Patient");
-    const patient = await findPatientByIdOrUMR(
-      Patient,
-      req.params.id,
-      req.hospitalId,
-    );
-    if (!patient) {
-      return res.status(404).json({ message: "Patient not found" });
-    }
-    if (blockInpatientRecordAccess(req, res, patient)) return;
-
-    patient.medicalHistory.push(req.body);
-    await patient.save();
-
-    res.json(patient);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-});
-
-// Update medical history
-router.put("/:id/medical-history/:historyId", async (req, res) => {
-  try {
-    const Patient = req.tenantDb.model("Patient");
-    const patient = await findPatientByIdOrUMR(
-      Patient,
-      req.params.id,
-      req.hospitalId,
-    );
-    if (!patient) {
-      return res.status(404).json({ message: "Patient not found" });
-    }
-    if (blockInpatientRecordAccess(req, res, patient)) return;
-
-    const historyIndex = patient.medicalHistory.findIndex(
-      (h) => h._id.toString() === req.params.historyId,
-    );
-
-    if (historyIndex === -1) {
-      return res.status(404).json({ message: "Medical history not found" });
-    }
-
-    patient.medicalHistory[historyIndex] = {
-      ...patient.medicalHistory[historyIndex].toObject(),
-      ...req.body,
-    };
-
-    await patient.save();
-    res.json(patient);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
   }
 });
 
@@ -1412,10 +1471,14 @@ router.get("/:id/interim-bill", async (req, res) => {
     const InsuranceExclusion = req.tenantDb.model("InsuranceExclusion");
     const InsuranceSettings = req.tenantDb.model("InsuranceSettings");
     const InsuranceCompany = req.tenantDb.model("InsuranceCompany");
+    const InsuranceClaim = req.tenantDb.model("InsuranceClaim");
 
     const { id } = req.params;
     const { endDate } = req.query;
-    const calculateEndDate = endDate ? new Date(endDate) : new Date();
+    const calculateEndDate = endDate ? rangeEnd(endDate) : new Date();
+    if (Number.isNaN(calculateEndDate.getTime())) {
+      return res.status(400).json({ message: "Choose a valid date" });
+    }
 
     const patient = await findPatientByIdOrUMR(Patient, id, req.hospitalId);
     if (!patient) {
@@ -1434,11 +1497,11 @@ router.get("/:id/interim-bill", async (req, res) => {
       insuranceSettingsDoc,
       insuranceCompanies,
     ] = await Promise.all([
-      Consultation.find({ patientId: id, hospitalId: req.hospitalId }),
-      Action.find({ patientId: id, hospitalId: req.hospitalId }),
-      DiagnosticsReceipt.find({ patientId: id, hospitalId: req.hospitalId }),
-      PharmacyReceipt.find({ patientId: id, hospitalId: req.hospitalId }),
-      AdvanceReceipt.find({ patientId: id, hospitalId: req.hospitalId }),
+      Consultation.find({ patientId: patient.UMRNo, hospitalId: req.hospitalId, cancelledAt: null }),
+      Action.find({ patientId: patient.UMRNo, hospitalId: req.hospitalId, cancelledAt: null }),
+      DiagnosticsReceipt.find({ patientId: patient.UMRNo, hospitalId: req.hospitalId }),
+      PharmacyReceipt.find({ patientId: patient.UMRNo, hospitalId: req.hospitalId }),
+      AdvanceReceipt.find({ patientId: patient.UMRNo, hospitalId: req.hospitalId }),
       InsuranceTariff.find({ hospitalId: req.hospitalId }),
       InsuranceExclusion.find({ hospitalId: req.hospitalId }),
       InsuranceSettings.findOne({ hospitalId: req.hospitalId }),
@@ -1471,13 +1534,27 @@ router.get("/:id/interim-bill", async (req, res) => {
     const requestedVisit = requestedPrescriptionId
       ? await Prescription.findOne({
           hospitalId: req.hospitalId,
+          patientId: patient._id,
           prescriptionId: requestedPrescriptionId,
         }).lean()
       : null;
-    const stay = requestedStay || openStay || null;
+    if ((requestedAdmissionId && !requestedStay) || (requestedPrescriptionId && !requestedVisit)) {
+      return res.status(404).json({ message: "This visit or stay was not found" });
+    }
     const visit = requestedVisit || latestVisit;
     const coverageEvent = requestedStay || requestedVisit || openStay || visit || stayRows[0] || {};
+    const stay = coverageEvent.ipNumber || coverageEvent.transfers ? coverageEvent : null;
+    const stayDates = stay
+      ? {
+          transfers: stay.transfers || [],
+          active: stay.patient_status === "Admitted",
+          dischargeDate: stay.dischargeDate,
+          dischargedAt: stay.dischargedAt,
+        }
+      : { transfers: [] };
     const coverageSubject = {
+      ...stayDates,
+      provisionalDiagnosis: coverageEvent.finalDiagnosis || coverageEvent.provisionalDiagnosis || "",
       paymentMethod: coverageEvent.paymentMethod || "Personal",
       insurance_providerId: coverageEvent.insurance_providerId || "",
       insurance_provider: coverageEvent.insurance_provider || "",
@@ -1512,20 +1589,10 @@ router.get("/:id/interim-bill", async (req, res) => {
       coverageEvent,
     );
 
-    const billSource =
-      coverageEvent && coverageEvent.transfers
-        ? {
-            ...(typeof patient.toObject === "function"
-              ? patient.toObject()
-              : patient),
-            transfers: coverageEvent.transfers,
-            active: coverageEvent.patient_status
-              ? coverageEvent.patient_status === "Admitted"
-              : patient.active,
-            dischargeDate: coverageEvent.dischargeDate,
-            dischargedAt: coverageEvent.dischargedAt,
-          }
-        : patient;
+    const billSource = {
+      ...(typeof patient.toObject === "function" ? patient.toObject() : patient),
+      ...stayDates,
+    };
     const billBreakdown = calculateBillBreakdown(
       billSource,
       scopedConsultations,
@@ -1535,58 +1602,75 @@ router.get("/:id/interim-bill", async (req, res) => {
       calculateEndDate,
     );
 
-    const insuranceResult =
-      settings.autoCalculateInsurance === false
-        ? {
-            totalBill: Object.values(billBreakdown).reduce(
-              (sum, amount) => sum + (Number(amount) || 0),
-              0,
-            ),
-            insuranceCoverage: 0,
-            patientPayable: Object.values(billBreakdown).reduce(
-              (sum, amount) => sum + (Number(amount) || 0),
-              0,
-            ),
-            coverageBreakdown: [],
-            exclusionsApplied: [],
-            warnings: ["Auto insurance calculation is disabled in settings."],
-            coPayAmount: 0,
-            coPayPercentage: 0,
-            coPayLimit: 0,
-            coPayType: coverageSubject.coPayType || "percentage",
-            deductible: 0,
-            coveragePercentage: 0,
-            coverageLimit: 0,
-            serviceCoverageDetails: {},
-            tariffFound: false,
-            tariffValid: false,
-          }
-        : calculateInsuranceCoverage(
-            coverageSubject,
-            insuranceTariffs,
-            insuranceExclusions,
-            billBreakdown,
-            { endDate: calculateEndDate, settings },
-          );
+    // Cover is that of the last day of the stay, not of the day it is printed.
+    const lastDay = stay && !stayDates.active && (stay.dischargeDate || stay.dischargedAt);
+    const coverDate = lastDay ? new Date(Math.min(rangeEnd(lastDay), calculateEndDate)) : calculateEndDate;
+    const auto = settings.autoCalculateInsurance !== false;
+    const insuranceResult = calculateInsuranceCoverage(
+      coverageSubject,
+      auto ? insuranceTariffs : [],
+      insuranceExclusions,
+      billBreakdown,
+      { endDate: coverDate, settings: auto ? settings : {} },
+    );
+    if (!auto && coverageSubject.insurance_providerId) {
+      insuranceResult.warnings = ["Automatic calculation is off in Insurance settings. The approved amount is used."];
+    }
 
-    const totalAdvancePaid = calculateTotalAdvance(
-      scopedAdvances,
-      id,
+    const claim = await InsuranceClaim.findOne({
+      hospitalId: req.hospitalId,
+      source: stay ? "IP" : "OP",
+      caseId: String(stay ? stay._id : coverageEvent.prescriptionId || ""),
+    }).lean();
+    const finalBill = scopedAdvances.find((r) => r.receiptType === "Final Bill");
+    // Once billed, the amounts are those of the final bill.
+    const share = finalBill
+      ? Number(finalBill.insurance) || 0
+      : coverageSubject.insurance_providerId
+        ? insurerShare(insuranceResult.insuranceCoverage - insuranceResult.coPayAmount, claim, insuranceResult.totalBill, { auto })
+        : 0;
+    const discount = Number(finalBill?.discount) || 0;
+    insuranceResult.patientPayable = Math.max(
+      0,
+      Math.round((insuranceResult.totalBill - share - discount) * 100) / 100,
+    );
+
+    // Deposits, and what was already paid directly on the stay's bills.
+    const received = receivedForStay(
+      {
+        consultations: scopedConsultations,
+        actions: scopedActions,
+        diagnostics: scopedDiagnostics,
+        pharmacy: scopedPharmacy,
+        advances: scopedAdvances,
+      },
       calculateEndDate,
     );
-    const balanceDue = Math.max(
-      0,
-      insuranceResult.patientPayable - totalAdvancePaid,
-    );
+    const totalAdvancePaid = received.advances;
+    const totalBillsPaid = received.bills;
+    const balance = Math.round((insuranceResult.patientPayable - totalAdvancePaid - totalBillsPaid) * 100) / 100;
+    const balanceDue = Math.max(0, balance);
 
     const hospitalRow = req.hospitalRow || req.hospital;
 
     res.json({
       ...insuranceResult,
+      insurerShare: share,
+      discount,
+      billNumber: finalBill?.billNumber || "",
+      claim: claim && {
+        claimNo: claim.claimNo,
+        stage: claim.stage,
+        requestedAmount: claim.requestedAmount,
+        approvedAmount: claim.approvedAmount,
+        approvalNo: claim.approvalNo,
+      },
       breakdown: billBreakdown,
       endDate: calculateEndDate,
       totalAdvancePaid,
+      totalBillsPaid,
       balanceDue,
+      refundDue: Math.max(0, -balance),
       hospital: hospitalRow
         ? {
             name: hospitalRow.name,
@@ -1619,9 +1703,12 @@ router.get("/:id/interim-bill", async (req, res) => {
         state: patient.state,
         postal_code: patient.postal_code,
         admissionDate: stay?.admissionDate || "",
+        ipNumber: stay?.ipNumber || "",
+        dischargeDate: stay && !stayDates.active ? stay.dischargeDate || "" : "",
+        visitDate: stay ? "" : coverageEvent.date || "",
         registration_date: patient.registration_date,
-        consultantDoctor: patient.consultantDoctor,
-        transfers: patient.transfers,
+        consultantDoctor: coverageEvent.consultantDoctor || coverageEvent.doctorName || patient.consultantDoctor,
+        transfers: stayDates.transfers,
       },
       insuranceCompany: insuranceCompany
         ? {

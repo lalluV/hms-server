@@ -1,0 +1,337 @@
+✔ control: a plain save cannot change a signed summary (16326.77875ms)
+✖ F2-002 a stale save must not overwrite a newer summary (178.334083ms)
+✖ F2-001 a blank save must not erase a populated draft (131.728125ms)
+✖ F2-005 Receptionist must not sign a discharge summary (114.701667ms)
+✖ F2-005 Pharmacist must not sign a discharge summary (79.70975ms)
+✖ F2-005 Accountant must not sign a discharge summary (97.607417ms)
+✖ F2-009 two overlapping chart saves must keep both entries (123.209667ms)
+✖ F2-016 Receptionist must not rewrite treatment and doctor notes (68.960958ms)
+✖ F2-016 a discharged stay's chart must be closed to ordinary edits (109.769875ms)
+✖ F2-017 discharge from the summary screen must keep recorded bill values (133.840917ms)
+✖ F2-017 the cashier's bill must be recorded after a doctor discharged from the summary screen (72.158458ms)
+✖ F2-023 unquoted event handlers must not pass the public summary sanitiser (49.326708ms)
+✖ F2-018 discharge must not change a signed summary (103.807041ms)
+✖ F2-011 admitting with B's UMR and A's identity must be refused (64.444792ms)
+✖ F2-015 ER edit form payload must keep consultant history (58.729584ms)
+✖ F2-019 the latest same-day result must be printed (5.468542ms)
+✖ F2-020 a female patient's range must not be the adult male range (8.2195ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 1
+ℹ fail 16
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 21489.363667
+
+✖ failing tests:
+
+test at audit/tests/F2-discharge.test.js:20:1
+✖ F2-002 a stale save must not overwrite a newer summary (178.334083ms)
+  AssertionError [ERR_ASSERTION]: stale save returned 200
+  
+  'old' !== 'Dengue'
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:26:37)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'old',
+    expected: 'Dengue',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:28:1
+✖ F2-001 a blank save must not erase a populated draft (131.728125ms)
+  AssertionError [ERR_ASSERTION]: blank save returned 200
+  
+  '' !== 'Dengue'
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:32:37)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: 'Dengue',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:34:66
+✖ F2-005 Receptionist must not sign a discharge summary (114.701667ms)
+  AssertionError [ERR_ASSERTION]: got 200, status approved, signer printed as Dr Invented
+  
+  200 !== 403
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:37:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 403,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:34:66
+✖ F2-005 Pharmacist must not sign a discharge summary (79.70975ms)
+  AssertionError [ERR_ASSERTION]: got 200, status approved, signer printed as Dr Invented
+  
+  200 !== 403
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:37:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 403,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:34:66
+✖ F2-005 Accountant must not sign a discharge summary (97.607417ms)
+  AssertionError [ERR_ASSERTION]: got 200, status approved, signer printed as Dr Invented
+  
+  200 !== 403
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:37:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 403,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:39:1
+✖ F2-009 two overlapping chart saves must keep both entries (123.209667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  -   't1',
+      't2'
+    ]
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:45:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 't2' ],
+    expected: [ 't1', 't2' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:47:1
+✖ F2-016 Receptionist must not rewrite treatment and doctor notes (68.960958ms)
+  AssertionError [ERR_ASSERTION]: got 200; treatment 0, notes 0
+  
+  200 !== 403
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:51:38)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 200,
+    expected: 403,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:53:1
+✖ F2-016 a discharged stay's chart must be closed to ordinary edits (109.769875ms)
+  AssertionError [ERR_ASSERTION]: got 200; treatment 1
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:57:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:59:1
+✖ F2-017 discharge from the summary screen must keep recorded bill values (133.840917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   '0',
+  +   '0',
+  +   '0',
+  +   'not_applicable'
+  -   '52000',
+  -   '2000',
+  -   '30000',
+  -   'pending'
+    ]
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:65:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ '0', '0', '0', 'not_applicable' ],
+    expected: [ '52000', '2000', '30000', 'pending' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:67:1
+✖ F2-017 the cashier's bill must be recorded after a doctor discharged from the summary screen (72.158458ms)
+  AssertionError [ERR_ASSERTION]: cashier got 200 "Patient already discharged"; bill stored as 0
+  
+  0 !== 52000
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:71:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 52000,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:73:1
+✖ F2-023 unquoted event handlers must not pass the public summary sanitiser (49.326708ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(!/onerror/i.test(clean("<img src=x onerror=console.log(1)>")))
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:76:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:78:1
+✖ F2-018 discharge must not change a signed summary (103.807041ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   '2026-01-05',
+  +   '18:00',
+  +   'Stable'
+  -   '2026-01-02',
+  -   '10:00',
+  -   'Critical'
+    ]
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:82:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ '2026-01-05', '18:00', 'Stable' ],
+    expected: [ '2026-01-02', '10:00', 'Critical' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:84:1
+✖ F2-011 admitting with B's UMR and A's identity must be refused (64.444792ms)
+  AssertionError [ERR_ASSERTION]: got 201; allergy now None
+  + actual - expected
+  
+  + 'Synthetic Alpha'
+  - 'Synthetic Bravo'
+               ^
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:89:52)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'Synthetic Alpha',
+    expected: 'Synthetic Bravo',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:91:1
+✖ F2-015 ER edit form payload must keep consultant history (58.729584ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:94:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.run (node:internal/test_runner/test:1088:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:105:1
+✖ F2-019 the latest same-day result must be printed (5.468542ms)
+  AssertionError [ERR_ASSERTION]: printed 4.1 only: true
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:108:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at audit/tests/F2-discharge.test.js:110:1
+✖ F2-020 a female patient's range must not be the adult male range (8.2195ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(html.includes("12-15") && !html.includes("13-17"))
+  
+      at TestContext.<anonymous> (/Users/lalluvemula/Documents/srichakradiagnostics/hms-server/audit/tests/F2-discharge.test.js:112:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1081:25)
+      at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:763:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

@@ -1,0 +1,34 @@
+hms/src/Pages/DoctorApp/PrescriptionScreen.jsx	1-2473	full	OP visit Rx workstation host: load, save, autosave on leave, WhatsApp, admit to ERA
+hms/src/Pages/DoctorApp/PrescriptionForm.jsx	1-1378	full	Manual medicine form; no importer found (orphan)
+hms/src/Pages/DoctorApp/PrescriptionPage.jsx	1-165	full	Printable OP prescription preview
+hms/src/Pages/DoctorApp/ConsultationScreen.jsx	1-1554	full	Visit timeline, new visit creation, allergy edit, visit delete
+hms/src/Pages/DoctorApp/ImportLastVisitModal.jsx	1-584	full	Choose items to import from last visit
+hms/src/Pages/DoctorApp/OpdFollowUpDialog.jsx	1-626	full	Follow-up search and create or reuse today's visit
+hms/src/Pages/DoctorApp/EraMedicationTable.jsx	1-148	full	Medicine table
+hms/src/Pages/DoctorApp/era/EraManualExamFields.jsx	1-646	full	ER vitals, GCS, pupils, personal history
+hms/src/Pages/DoctorApp/InsulinChart.jsx	1-446	full	GRBS and insulin entry form
+hms/src/Pages/DoctorApp/VitalsForm.jsx	1-326	full	Ward vitals form
+hms/src/Pages/DoctorApp/IpdInsulinView.jsx	1-333	full	Insulin history by day
+hms/src/Pages/DoctorApp/IpdVitalsView.jsx	1-494	full	Vitals history by day
+hms/src/Pages/DoctorApp/PatientsScreen.jsx	1-956	full	OPD queue
+hms/src/Pages/DoctorApp/NotesForm.jsx	1-488	full	IPD progress note editor
+hms/src/Pages/DoctorApp/era/EraPatientStep.jsx	1-506	full	ERA patient step
+hms/src/Pages/DoctorApp/era/EraFinalReviewStep.jsx	1-390	full	ERA disposition and chart review
+hms/src/Pages/DoctorApp/era/EraAiWriteStep.jsx	1-275	full	ERA AI note step
+hms/src/Pages/DoctorApp/era/EraCoveragePanel.jsx	1-139	full	ERA checklist
+hms/src/Pages/DoctorApp/era/EraStepUi.jsx	1-94	full	ERA shared UI parts
+hms/src/Pages/DoctorApp/EraRecordView.jsx	1-277	full	ER tab in patient record
+hms/src/Pages/DoctorApp/EraInvestigationsTable.jsx	1-93	full	Lab test table; no importer found
+hms/src/Pages/DoctorApp/IpdInvestigationsTable.jsx	1-98	full	IPD tests table
+hms/src/Pages/DoctorApp/IpdProceduresTable.jsx	1-113	full	IPD procedures table
+hms/src/Pages/DoctorApp/HomeScreen.jsx	1-587	full	Doctor home
+hms/src/Pages/DoctorApp/RecordsScreen.jsx	1-545	full	IPD list and discharge history
+hms/src/Pages/DoctorApp/DoctorPatientRow.jsx	1-481	full	Patient card
+hms/src/Pages/DoctorApp/ProfileScreen.jsx	1-924	full	Own profile, password, packages
+hms/src/Pages/DoctorApp/DoctorDatePresets.jsx	1-103	full	Date filter
+hms/src/Pages/DoctorApp/ChartKit.jsx	1-416	full	Chart UI parts
+hms/src/Pages/DoctorApp/BottomTabs.jsx	1-546	full	Doctor navigation and logout
+hms/src/Pages/DoctorApp/DoctorAppShell.jsx	1-80	full	Page shell
+hms/src/Pages/DoctorApp/DoctorHomeButton.jsx	1-30	full	Home button
+hms/src/Pages/DoctorApp/DepartmentReportsScreen.jsx	1-18	full	Department reports wrapper
+hms/src/Pages/DoctorApp/OperationsScreen.jsx	1-8	full	Placeholder page

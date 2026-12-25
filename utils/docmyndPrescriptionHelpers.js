@@ -29,13 +29,36 @@ function normalizeSearchText(value) {
     .trim();
 }
 
+// An alias applies to the whole name (optionally followed by a strength), never
+// to a fragment: "glimepiride metformin" is not "metformin".
 function resolveAlias(query) {
   const normalized = normalizeSearchText(query);
   if (MEDICINE_ALIASES[normalized]) return MEDICINE_ALIASES[normalized];
-  for (const [alias, canonical] of Object.entries(MEDICINE_ALIASES)) {
-    if (normalized.includes(alias)) return canonical;
+  const [, head] = normalized.match(/^(.*?)\s+\d[\s\S]*$/) || [];
+  return MEDICINE_ALIASES[head] || normalized;
+}
+
+const FORM_WORDS = [
+  ["tablet", /\b(?:tab|tabs|tablet|tablets)\b/g],
+  ["capsule", /\b(?:cap|caps|capsule|capsules)\b/g],
+  ["syrup", /\b(?:syp|syrup|suspension|susp)\b/g],
+  ["injection", /\b(?:inj|injection)\b/g],
+  ["topical", /\b(?:ointment|cream|gel|lotion)\b/g],
+  ["drops", /\b(?:drops?)\b/g],
+];
+const STRENGTH = /\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?\s*(?:mg|mcg|g|gm|ml|iu|units?)?(?:\s*\/\s*\d*\s*ml)?/g;
+
+/** Splits "Tab Dolo 650mg" into name "paracetamol", strength "650", form "tablet". */
+function describeMedicine(text) {
+  let value = normalizeSearchText(text);
+  let form = "";
+  for (const [name, pattern] of FORM_WORDS) {
+    if (new RegExp(pattern.source).test(value)) form ||= name;
+    value = value.replace(pattern, " ");
   }
-  return normalized;
+  const strength = value.match(/\d+(?:\.\d+)?/)?.[0] || "";
+  value = value.replace(STRENGTH, " ").replace(/\s+/g, " ").trim();
+  return { base: resolveAlias(value), strength, form };
 }
 
 function similarityScore(a, b) {
@@ -171,46 +194,26 @@ function findTargetVisit(
   return { visit: list[0], reason: "latest_any" };
 }
 
+// Exact phrases only. Anything else is kept as text for the doctor, not guessed.
+const FREQUENCIES = [
+  [/\b(?:once\s+(?:a\s+|per\s+)?week(?:ly)?|weekly)\b/, 1, "/Week"],
+  [/\b(?:qid|qds|four times|4 times|4x|every 6 (?:hours|hrs)|q6h)\b/, 4, "/Day"],
+  [/\b(?:tds|tid|thrice|three times|3 times|3x|every 8 (?:hours|hrs)|q8h)\b/, 3, "/Day"],
+  [/\b(?:bd|bid|twice|2 times|2x|every 12 (?:hours|hrs)|q12h)\b/, 2, "/Day"],
+  [/\b(?:od|once|daily|hs|at night|sos|prn|stat)\b/, 1, "/Day"],
+];
+
 function parseFrequency(freq) {
-  const freqLower = String(freq || "BD").toLowerCase();
-  if (
-    freqLower.includes("bd") ||
-    freqLower.includes("twice") ||
-    freqLower.includes("2 times") ||
-    freqLower.includes("2x")
-  ) {
-    return { value: 2, unit: "/Day" };
+  const text = String(freq || "BD").toLowerCase().trim();
+  const slots = text.match(/^([01½])\s*-\s*([01½])\s*-\s*([01½])(?:\s*-\s*([01½]))?/);
+  if (slots) {
+    const taken = slots.slice(1).filter((v) => v && v !== "0").length;
+    if (taken) return { value: taken, unit: "/Day" };
   }
-  if (
-    freqLower.includes("tds") ||
-    freqLower.includes("three times") ||
-    freqLower.includes("3 times") ||
-    freqLower.includes("3x")
-  ) {
-    return { value: 3, unit: "/Day" };
-  }
-  if (
-    freqLower.includes("qid") ||
-    freqLower.includes("four times") ||
-    freqLower.includes("4 times") ||
-    freqLower.includes("4x")
-  ) {
-    return { value: 4, unit: "/Day" };
-  }
-  if (freqLower.includes("hs") || freqLower.includes("at night")) {
-    return { value: 1, unit: "/Day" };
-  }
-  if (
-    freqLower.includes("od") ||
-    freqLower.includes("once") ||
-    freqLower.includes("daily")
-  ) {
-    return { value: 1, unit: "/Day" };
-  }
-  if (freqLower.includes("sos")) {
-    return { value: 1, unit: "/Day" };
-  }
-  return { value: 2, unit: "/Day" };
+  const found = FREQUENCIES.find(([pattern]) => pattern.test(text));
+  return found
+    ? { value: found[1], unit: found[2] }
+    : { value: 0, unit: "As directed" };
 }
 
 function parseDuration(duration) {
@@ -225,7 +228,11 @@ function parseDuration(duration) {
     // Quantity helper uses days — treat short infusions as 1 day bag
     return { value: 1, unit: "Days" };
   }
-  const daysMatch = durationLower.match(/(\d+)\s*days?/);
+  const monthsMatch = durationLower.match(/(\d+)\s*months?/);
+  if (monthsMatch) {
+    return { value: parseInt(monthsMatch[1], 10) * 30, unit: "Days" };
+  }
+  const daysMatch = durationLower.match(/(\d+)\s*(?:days?|d\b)/);
   if (daysMatch) {
     return { value: parseInt(daysMatch[1], 10), unit: "Days" };
   }
@@ -254,27 +261,14 @@ function isSameMedicine(a, b) {
   if (idA.type === "code" && idB.type === "code" && idA.value === idB.value) {
     return true;
   }
-  const keysA = [
-    idA.value,
-    resolveAlias(a.generic_name),
-    resolveAlias(a.name),
-    resolveAlias(a.description),
-  ].filter(Boolean);
-  const keysB = [
-    idB.value,
-    resolveAlias(b.generic_name),
-    resolveAlias(b.name),
-    resolveAlias(b.description),
-  ].filter(Boolean);
-  for (const keyA of keysA) {
-    for (const keyB of keysB) {
-      if (!keyA || !keyB) continue;
-      if (keyA === keyB) return true;
-      if (keyA.includes(keyB) || keyB.includes(keyA)) return true;
-      if (similarityScore(keyA, keyB) >= 0.88) return true;
-    }
-  }
-  return false;
+  const keys = (med) =>
+    [
+      resolveAlias(med.generic_name),
+      describeMedicine(med.name).base,
+      describeMedicine(med.description).base,
+    ].filter(Boolean);
+  const other = new Set(keys(b));
+  return keys(a).some((key) => other.has(key));
 }
 
 function isSameMedicineStep(a, b) {
@@ -330,12 +324,13 @@ function dedupeMedicineList(medicines = []) {
       result[idx] = {
         ...result[idx],
         ...med,
+        // A different product never inherits the previous stock code.
         item_code:
-          result[idx].item_code?.startsWith("manual_") &&
-          med.item_code &&
-          !String(med.item_code).startsWith("manual_")
-            ? med.item_code
-            : result[idx].item_code || med.item_code,
+          normalizeSearchText(result[idx].name) ===
+            normalizeSearchText(med.name) &&
+          String(med.item_code || "manual_").startsWith("manual_")
+            ? result[idx].item_code || med.item_code
+            : med.item_code,
         pharmacyBilled: result[idx].pharmacyBilled ?? med.pharmacyBilled,
         indentSent: result[idx].indentSent ?? med.indentSent,
         isActive: med.isActive !== false,
@@ -367,29 +362,31 @@ function dedupeTestList(tests = []) {
   return result;
 }
 
-function findBestPharmacyMatch(query, pharmacyData = [], minScore = 0.55) {
+/**
+ * The stock item for a prescribed name, or null. Never substitutes another
+ * strength, form or combination; an ambiguous name is left for the doctor.
+ */
+function findBestPharmacyMatch(query, pharmacyData = [], dosage = "") {
   if (!query || !pharmacyData.length) return null;
-  const aliasResolved = resolveAlias(query);
-  let best = null;
-  let bestScore = 0;
-  for (const item of pharmacyData) {
-    for (const field of [
-      item.description,
-      item.generic_name,
-      item.name,
-    ]) {
-      if (!field) continue;
-      const score = Math.max(
-        similarityScore(query, field),
-        similarityScore(aliasResolved, field),
-      );
-      if (score > bestScore) {
-        bestScore = score;
-        best = item;
-      }
+  const wanted = describeMedicine(query);
+  const strength =
+    wanted.strength || String(dosage).match(/\d+(?:\.\d+)?/)?.[0] || "";
+  const matches = pharmacyData.filter((item) => {
+    const fields = [item.description, item.generic_name, item.name].filter(Boolean);
+    if (!fields.some((field) => describeMedicine(field).base === wanted.base)) {
+      return false;
     }
-  }
-  return bestScore >= minScore ? best : null;
+    const label = describeMedicine(item.description || item.name || "");
+    const form = describeMedicine(item.type || "").form || label.form;
+    if (wanted.form && form && wanted.form !== form) return false;
+    return !strength || !label.strength || label.strength === strength;
+  });
+  if (matches.length < 2) return matches[0] || null;
+  const exact = matches.filter(
+    (item) =>
+      describeMedicine(item.description || item.name).strength === strength,
+  );
+  return exact.length === 1 ? exact[0] : null;
 }
 
 function findBestLabMatch(query, labData = [], minScore = 0.55) {
@@ -457,10 +454,12 @@ function normalizeIncomingLab(raw) {
 
 function buildOpMedicine(med, pharmacyData, actorName) {
   const searchName = med.inventoryMatch || med.correctedName || med.name;
-  const matched = findBestPharmacyMatch(searchName, pharmacyData);
+  const matched = findBestPharmacyMatch(searchName, pharmacyData, med.dosage);
   const frequency = parseFrequency(med.frequency || "BD");
   const duration = parseDuration(med.duration || "5 days");
-  const quantity = frequency.value * duration.value;
+  const perDay =
+    frequency.unit === "/Week" ? frequency.value / 7 : frequency.value;
+  const quantity = Math.ceil(perDay * duration.value);
   const displayName = matched?.description || searchName;
   const instructionParts = [med.instructions || ""];
   if (med.dosage) instructionParts.unshift(med.dosage);
@@ -561,12 +560,17 @@ function applyStopMedicines(existing = [], stopList = [], actorName) {
   return (existing || []).map((med) => {
     const shouldStop =
       med.isActive !== false &&
-      stopList.some((stopMed) =>
-        isSameMedicine(med, {
-          name: stopMed.inventoryMatch || stopMed.correctedName || stopMed.name,
+      stopList.some((stopMed) => {
+        const name =
+          stopMed.inventoryMatch || stopMed.correctedName || stopMed.name;
+        const asked = describeMedicine(name).strength;
+        const has = describeMedicine(med.name || med.description).strength;
+        if (asked && has && asked !== has) return false;
+        return isSameMedicine(med, {
+          name,
           generic_name: stopMed.correctedName || stopMed.name,
-        }),
-      );
+        });
+      });
     if (!shouldStop) return med;
     return {
       ...med,
@@ -618,7 +622,8 @@ function formatMedicinePreview(meds = []) {
       const dur = m.duration
         ? `${m.duration.value || ""} ${m.duration.unit || ""}`.trim()
         : "";
-      return [m.name, freq, dur].filter(Boolean).join(" · ");
+      // The dose is part of what the user is confirming.
+      return [m.name, m.instructions, freq, dur].filter(Boolean).join(" · ");
     });
 }
 

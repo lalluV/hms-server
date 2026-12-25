@@ -1,0 +1,39 @@
+hms/public/.well-known/assetlinks.json	1-2	full	Android app links; empty list, so app links are not verified
+hms/src/Pages/Appointments/AddAppointment.jsx	1-370	full	Old booking page, still routed
+hms/src/Pages/Appointments/AddAppointmentDialog.jsx	1-479	full	Booking dialog
+hms/src/Pages/Appointments/AppointementTableComponent.jsx	1-279	full	Appointment list, delete, manage
+hms/src/Pages/Appointments/AppointmentConversionDialog.jsx	1-737	full	Status change, check-in and billing
+hms/src/Pages/Appointments/AppointmentPage.jsx	1-165	full	Appointment filters and page
+hms/src/Pages/Consultations/ConsultationHistory.jsx	1-605	full	Consultation bill history
+hms/src/Pages/Consultations/ConsultationsPage.jsx	1-190	full	Consultation billing shell
+hms/src/Pages/Consultations/CreateConsultation.jsx	1-210	full	Consultation cart and checkout
+hms/src/Pages/DailyDigest/DailyDigestPage.jsx	1-723	full	WhatsApp digest preview and settings
+hms/src/Pages/Home/ClinicalHome.jsx	1-344	full	Dashboard for clinical-only hospitals
+hms/src/Pages/Home/Home.css	1-71	skimmed	Dashboard styles
+hms/src/Pages/Home/Home.jsx	1-1321	full	Owner dashboard
+hms/src/Pages/Login/Login.jsx	1-312	full	Staff login
+hms/src/Pages/OPBilling/OPBilling.jsx	1-232	full	OP billing
+hms/src/Pages/Patients/AddAdvance.jsx	1-223	full	Advance receipt
+hms/src/Pages/PublicDischargeSummary/PublicDischargeSummaryView.jsx	1-178	full	Public discharge page
+hms/src/Pages/Insurance/Insurance.jsx	1-25	full	Insurance routes
+hms/src/Pages/Insurance/InsuranceBills.jsx	1-243	full	Insured cases and interim bill
+hms/src/Pages/Insurance/InsuranceCompanies.jsx	1-595	full	Company list and form
+hms/src/Pages/Insurance/InsuranceSettings.jsx	1-383	full	Insurance defaults
+hms/src/Pages/Insurance/OngoingPatients.jsx	1-326	full	Current insured stays
+hms/src/Pages/Insurance/TariffsAndExclusions.jsx	1-1261	full	Tariffs and exclusions
+hms/src/Pages/Patients/Patients.jsx	1-472	full	Patient list
+hms/src/Pages/Doctors/ConsultDoc.jsx	1-318	full	Doctor consultations tab
+hms/src/Pages/Doctors/ConsultationReceipt.jsx	1-122	full	Consultation receipt
+hms/src/Pages/Doctors/DoctorProfile.jsx	1-536	full	Doctor profile
+hms/src/Pages/Doctors/LabDetails.jsx	1-366	full	Doctor lab tab
+hms/src/Pages/DoctorsManagment/DoctorsList.jsx	1-421	full	Doctor directory
+hms/src/Pages/InventoryManagement/InventoryHome.jsx	1-81	full	Inventory home
+hms/src/Pages/InventoryManagement/InventoryModule.jsx	1-71	full	Inventory routes
+hms/src/Pages/InventoryManagement/InventoryTypeOverview.jsx	1-135	full	Inventory totals
+hms/src/Pages/MoApp/MoBottomTabs.jsx	1-118	full	Medical officer tabs
+hms/src/Pages/MoApp/MoHomeScreen.jsx	1-93	full	Medical officer home
+hms/src/Pages/Appointments/AddAppointmentDialog.css	1-136	skimmed	Styles
+hms/src/Pages/Login/Login.css	1-648	skimmed	Styles
+hms/src/Pages/Patients/Patients.css	1-88	skimmed	Styles; has global table rules
+hms/src/Pages/PublicDischargeSummary/PublicDischargeSummaryView.css	1-24	skimmed	Styles
+hms/src/Pages/PublicLabReport/PublicLabReportView.css	1-182	skimmed	Styles

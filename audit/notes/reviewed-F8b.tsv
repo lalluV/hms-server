@@ -1,0 +1,107 @@
+hms/src/helpers/masterMedicineResolve.js	1-420	full	AI medicine to Rx line, quantity
+hms/src/helpers/opdAiHelper.js	1-37	full	opd ai helper helper
+hms/src/helpers/pasteHtml.js	1-207	full	paste html helper
+hms/src/helpers/patientDateFilter.js	1-62	full	patient date filter helper
+hms/src/helpers/patientEventContext.js	1-212	full	patient event context helper
+hms/src/helpers/pharmaPurchaseCartHelpers.js	1-4	full	pharma purchase cart helpers helper
+hms/src/helpers/pharmaPurchaseRoutes.js	1-71	full	pharma purchase routes helper
+hms/src/helpers/pharmaSaleRoutes.js	1-14	full	pharma sale routes helper
+hms/src/helpers/practiceSuggestSync.js	1-214	full	practice suggest sync helper
+hms/src/helpers/prescriptionBilling.js	1-219	full	billed flags on prescriptions
+hms/src/helpers/prescriptionDose.js	1-1290	full	dose text, quantity, taper grouping
+hms/src/helpers/printPageStyle.js	1-8	full	print page style helper
+hms/src/helpers/productMode.js	1-126	full	product mode helper
+hms/src/helpers/radiologyReport.js	1-495	full	radiology report helper
+hms/src/helpers/receiptPrintConfig.js	1-170	full	receipt print config helper
+hms/src/helpers/reportBlocks.js	1-225	full	report blocks helper
+hms/src/helpers/reportImpression.js	1-144	full	report impression helper
+hms/src/helpers/richTextTools.js	1-152	full	rich text tools helper
+hms/src/helpers/rolePermissions.js	1-138	full	role permissions helper
+hms/src/helpers/shiftUtils.js	1-141	full	shift utils helper
+hms/src/helpers/spo2Utils.js	1-68	full	spo2 utils helper
+hms/src/helpers/staffDashboardUtils.js	1-272	full	staff dashboard utils helper
+hms/src/helpers/staffProfileTheme.js	1-34	full	staff profile theme helper
+hms/src/helpers/staffRoutes.js	1-89	full	staff routes helper
+hms/src/helpers/storeStatsHelpers.js	1-71	full	store stats helpers helper
+hms/src/helpers/storesRoutes.js	1-107	full	stores routes helper
+hms/src/helpers/taxReportsRoutes.js	1-62	full	tax reports routes helper
+hms/src/helpers/temperatureUtils.js	1-68	full	temperature utils helper
+hms/src/helpers/visitReceiptScope.js	1-78	full	visit receipt scope helper
+hms/src/helpers/vitalsRanges.js	1-53	full	vitals ranges helper
+hms/src/helpers/vitalsTemplates.js	1-147	full	one-click vitals presets
+hms/src/helpers/wardDialogHelpers.js	1-143	full	ward stay billing and transfer dates
+hms/src/helpers/wardHelpers.js	1-141	full	ward helpers helper
+hms/src/helpers/wardRoutes.js	1-19	full	ward routes helper
+hms/src/hooks/index.js	1-17	full	index hook
+hms/src/hooks/useAdjustments.js	1-41	full	use adjustments hook
+hms/src/hooks/useBranches.js	1-69	full	use branches hook
+hms/src/hooks/useCommissions.js	1-52	full	use commissions hook
+hms/src/hooks/useCommonData.js	1-786	full	use common data hook
+hms/src/hooks/useConsultAudioScribe.js	1-415	full	use consult audio scribe hook
+hms/src/hooks/useDiagnostics.js	1-80	full	data hook
+hms/src/hooks/useDialog.js	1-138	full	data hook
+hms/src/hooks/useEffectiveBillPrintSettings.js	1-57	full	data hook
+hms/src/hooks/useEntitlementRouteGuard.js	1-48	full	data hook
+hms/src/hooks/useHospitalProfile.js	1-29	full	data hook
+hms/src/hooks/useIdleReload.js	1-205	full	data hook
+hms/src/hooks/useInsuranceFeedback.js	1-74	full	data hook
+hms/src/hooks/useInsuranceInterimBill.js	1-64	full	data hook
+hms/src/hooks/useKeyboardOpen.js	1-101	full	data hook
+hms/src/hooks/useLabInventory.js	1-80	full	data hook
+hms/src/hooks/useParameters.js	1-88	full	data hook
+hms/src/hooks/usePatients.js	1-91	full	data hook
+hms/src/hooks/usePrintDocumentAssets.js	1-160	full	data hook
+hms/src/hooks/useScreenWakeLock.js	1-205	full	data hook
+hms/src/hooks/useSpeechRecognition.js	1-212	full	data hook
+hms/src/hooks/useStaff.js	1-126	full	data hook
+hms/src/services/activityLogService.js	1-10	full	API client
+hms/src/services/branchContext.js	1-154	full	API client
+hms/src/services/dailyDigestService.js	1-49	full	API client
+hms/src/services/deepseekService.js	1-149	full	API client
+hms/src/services/dischargeAiService.js	1-120	full	API client
+hms/src/services/dischargeSummaryService.js	1-97	full	API client
+hms/src/services/docmyndAgentService.js	1-41	full	API client
+hms/src/services/doctorMemoryService.js	1-58	full	API client
+hms/src/services/entitlementsApi.js	1-7	full	API client
+hms/src/services/geminiLiveService.js	1-132	full	API client
+hms/src/services/ipdAiService.js	1-76	full	API client
+hms/src/services/masterDiagnosticsService.js	1-28	full	API client
+hms/src/services/masterLabItemsService.js	1-32	full	API client
+hms/src/services/masterMedicinesService.js	1-31	full	API client
+hms/src/services/masterParametersService.js	1-28	full	API client
+hms/src/services/mongoActionService.js	1-79	full	API client
+hms/src/services/mongoAdjustmentService.js	1-74	full	API client
+hms/src/services/mongoAdvanceReceiptService.js	1-83	full	API client
+hms/src/services/mongoApi.js	1-114	full	API client
+hms/src/services/mongoAppointmentService.js	1-120	full	API client
+hms/src/services/mongoAttendanceService.js	1-65	full	API client
+hms/src/services/mongoAuthService.js	1-124	full	API client
+hms/src/services/mongoClinicalOrderPackageService.js	1-34	full	API client
+hms/src/services/mongoCommissionService.js	1-83	full	API client
+hms/src/services/mongoConsentService.js	1-143	full	API client
+hms/src/services/mongoConsultationService.js	1-86	full	API client
+hms/src/services/mongoDashboardService.js	1-18	full	API client
+hms/src/services/mongoDepartmentService.js	1-49	full	API client
+hms/src/services/mongoDiagnosticService.js	1-69	full	API client
+hms/src/services/mongoDiagnosticsReceiptsService.js	1-838	full	API client
+hms/src/services/mongoExpenseService.js	1-42	full	API client
+hms/src/services/mongoHolidayService.js	1-43	full	API client
+hms/src/services/mongoHospitalService.js	1-12	full	API client
+hms/src/services/mongoIPAdmissionService.js	1-118	full	API client
+hms/src/services/mongoIndentService.js	1-48	full	API client
+hms/src/services/mongoInsuranceService.js	1-123	full	API client
+hms/src/services/mongoLabService.js	1-63	full	API client
+hms/src/services/mongoLeaveService.js	1-47	full	API client
+hms/src/services/mongoParameterService.js	1-59	full	API client
+hms/src/services/mongoPatientService.js	1-251	full	API client
+hms/src/services/mongoPrescriptionService.js	1-103	full	API client
+hms/src/services/mongoShiftService.js	1-80	full	API client
+hms/src/services/mongoSignatureStampService.js	1-61	full	API client
+hms/src/services/mongoStaffService.js	1-66	full	API client
+hms/src/services/mongoStampService.js	1-76	full	API client
+hms/src/services/mongoUploadService.js	1-62	full	API client
+hms/src/services/mongoVendorService.js	1-39	full	API client
+hms/src/services/mongoWardService.js	1-47	full	API client
+hms/src/services/opdAiService.js	1-60	full	API client
+hms/src/services/publicApi.js	1-31	full	API client
+hms/src/services/sessionAuth.js	1-112	full	API client

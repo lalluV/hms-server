@@ -5,12 +5,29 @@ const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
 const { localYmd } = require("../utils/localDate");
 const Hospital = require("../models/Hospital");
+const { acquireKeyLock } = require("../utils/keyLock");
+const {
+  CLOSED,
+  appointmentDay,
+  repairAppointmentDates,
+  slotClash,
+  slotProblem,
+} = require("../utils/appointmentSlot");
 const {
   sendAppointmentWhatsApp,
   mapWhatsAppHttpError,
 } = require("../utils/whatsappCloud");
 
 applyTenantEntitlements(router, { moduleKey: "core" });
+
+const clashMessage = (other) =>
+  `This doctor already has ${other.name || "a booking"} at ${other.slotTime || other.time}. Choose another time.`;
+
+function phoneProblem(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  if (!String(value ?? "").trim()) return "";
+  return digits.length >= 10 && digits.length <= 13 ? "" : "Enter a valid 10-digit mobile number.";
+}
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -57,7 +74,8 @@ function appointmentTime(appointment) {
 router.get("/", async (req, res) => {
   try {
     const Appointment = req.tenantDb.model("Appointment");
-    
+    await repairAppointmentDates(Appointment, req.hospitalId);
+
     const {
       page = 1,
       limit = 20,
@@ -126,7 +144,7 @@ router.get("/", async (req, res) => {
 
     // Get paginated appointments
     const appointments = await Appointment.find(query)
-      .sort({ slotDate: -1 })
+      .sort({ slotDate: -1, slotTime: 1, _id: 1 })
       .skip(skip)
       .limit(limitNum);
 
@@ -165,24 +183,88 @@ router.get("/:id", async (req, res) => {
 
 // Create new appointment
 router.post("/", async (req, res) => {
+  let release = () => {};
   try {
     const Appointment = req.tenantDb.model("Appointment");
+    const { _id, ...body } = req.body || {};
+    const day = appointmentDay(body.slotDate || body.appointmentDate || body.date);
+    const time = body.slotTime || body.time || "";
+    const problem = slotProblem(day, time) || phoneProblem(body.phone || body.mobile);
+    if (problem) return res.status(400).json({ message: problem });
+
+    // Two desks booking the same doctor and day take turns.
+    release = await acquireKeyLock(`slot:${req.hospitalId}:${body.doctorId}:${day}`);
+    const taken = await slotClash(Appointment, {
+      hospitalId: req.hospitalId,
+      doctorId: body.doctorId,
+      day,
+      time,
+    });
+    if (taken) return res.status(409).json({ message: clashMessage(taken) });
+
     const appointment = new Appointment({
-      ...req.body,
+      ...body,
+      slotDate: day,
+      appointmentDate: day,
+      slotTime: time,
+      time,
       hospitalId: req.hospitalId,
     });
     const newAppointment = await appointment.save();
     res.status(201).json(newAppointment);
   } catch (error) {
     res.status(400).json({ message: error.message });
+  } finally {
+    release();
   }
 });
 
 // Update appointment
 router.put("/:id", async (req, res) => {
+  let release = () => {};
   try {
     const Appointment = req.tenantDb.model("Appointment");
     const { _id, hospitalId, createdAt, updatedAt, ...patch } = req.body || {};
+    const current = await Appointment.findOne({ _id: req.params.id, hospitalId: req.hospitalId }).lean();
+    if (!current) return res.status(404).json({ message: "Appointment not found" });
+    // A converted appointment has been billed; it cannot be moved back.
+    if (
+      patch.status &&
+      current.status === "converted_to_consultation" &&
+      patch.status !== "converted_to_consultation"
+    ) {
+      return res.status(409).json({ message: "This appointment was already converted to a consultation." });
+    }
+
+    const oldDay = appointmentDay(current.slotDate || current.appointmentDate);
+    const oldTime = current.slotTime || current.time || "";
+    const dateSent = patch.slotDate ?? patch.appointmentDate;
+    const day = dateSent === undefined ? oldDay : appointmentDay(dateSent);
+    const time = patch.slotTime ?? patch.time ?? oldTime;
+    const doctorId = patch.doctorId ?? current.doctorId;
+    const moved = day !== oldDay || time !== oldTime;
+    if (moved) {
+      const problem = slotProblem(day, time);
+      if (problem) return res.status(400).json({ message: problem });
+      // Every field that names the slot moves together.
+      Object.assign(patch, { slotDate: day, appointmentDate: day, slotTime: time, time });
+    } else {
+      // An unchanged slot is left as stored, however the screen formatted it.
+      for (const key of ["slotDate", "appointmentDate", "slotTime", "time"]) delete patch[key];
+    }
+    const status = patch.status ?? current.status;
+    const reopened = CLOSED.includes(current.status) && !CLOSED.includes(status);
+    if ((moved || reopened || String(doctorId) !== String(current.doctorId)) && !CLOSED.includes(status)) {
+      release = await acquireKeyLock(`slot:${req.hospitalId}:${doctorId}:${day}`);
+      const taken = await slotClash(Appointment, {
+        hospitalId: req.hospitalId,
+        doctorId,
+        day,
+        time,
+        exceptId: current._id,
+      });
+      if (taken) return res.status(409).json({ message: clashMessage(taken) });
+    }
     const appointment = await Appointment.findOneAndUpdate(
       { _id: req.params.id, hospitalId: req.hospitalId },
       { $set: patch },
@@ -194,6 +276,8 @@ router.put("/:id", async (req, res) => {
     res.json(appointment);
   } catch (error) {
     res.status(400).json({ message: error.message });
+  } finally {
+    release();
   }
 });
 
@@ -264,9 +348,13 @@ router.delete("/:id", async (req, res) => {
     const appointment = await Appointment.findOneAndDelete({
       _id: req.params.id,
       hospitalId: req.hospitalId,
+      status: { $ne: "converted_to_consultation" },
     });
     if (!appointment) {
-      return res.status(404).json({ message: "Appointment not found" });
+      const billed = await Appointment.exists({ _id: req.params.id, hospitalId: req.hospitalId });
+      return billed
+        ? res.status(409).json({ message: "This appointment has been billed, so it cannot be deleted." })
+        : res.status(404).json({ message: "Appointment not found" });
     }
     res.json({ message: "Appointment deleted" });
   } catch (error) {

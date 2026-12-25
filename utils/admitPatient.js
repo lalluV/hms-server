@@ -7,7 +7,10 @@ const {
 } = require("./patientFields");
 
 const { claimBed, releaseBed } = require("./bedAllocation");
-const { localYmd, localHm } = require("./localDate");
+const { isDay, localYmd, localHm } = require("./localDate");
+const { acrossBranches } = require("./tenantContext");
+const { otherBranchName } = require("./branchScope");
+const { referralOnEntry } = require("../services/referralService");
 
 const isDuplicateKey = (error) => error?.code === 11000;
 
@@ -78,7 +81,7 @@ async function nextIpNumber(tenantDb, IPAdmission, hospitalId) {
     );
     const ipNumber = `IP-${year}-${String(counter.seq).padStart(4, "0")}`;
     // Legacy random IP numbers share this range; skip any already taken.
-    const exists = await IPAdmission.exists({ hospitalId, ipNumber });
+    const exists = await acrossBranches(() => IPAdmission.exists({ hospitalId, ipNumber }));
     if (!exists) return ipNumber;
   }
   return `IP-${year}-${Date.now()}`;
@@ -88,7 +91,7 @@ async function nextIpNumber(tenantDb, IPAdmission, hospitalId) {
 async function resolveIpNumber(tenantDb, IPAdmission, hospitalId, body) {
   const manual = String(body?.ipNumber || body?.IPNo || body?.ipNo || "").trim();
   if (!manual) return nextIpNumber(tenantDb, IPAdmission, hospitalId);
-  const exists = await IPAdmission.exists({ hospitalId, ipNumber: manual });
+  const exists = await acrossBranches(() => IPAdmission.exists({ hospitalId, ipNumber: manual }));
   if (exists) {
     const err = new Error(`IP number ${manual} is already used.`);
     err.status = 409;
@@ -125,20 +128,34 @@ function mergeEraVital(existing, entry) {
   return list;
 }
 
-function stayPayload(body, patient, hospitalId, ipNumber) {
+/** The ward's own daily charge, so a screen cannot send another one. */
+async function wardFor(tenantDb, hospitalId, wardId) {
+  if (!wardId) return null;
+  return tenantDb.model("Ward").findOne({ hospitalId, wardId }).select("wardName price").lean();
+}
+
+/** Why an admission date cannot be used, or null. */
+function admissionDateProblem(value) {
+  if (!value) return null;
+  const day = String(value).slice(0, 10);
+  if (!isDay(day)) return "Enter a valid admission date";
+  return day > localYmd() ? "Admission date cannot be in the future" : null;
+}
+
+function stayPayload(body, patient, hospitalId, ipNumber, ward) {
   const admissionDate = body.admissionDate || localYmd();
   const admissionTime = body.admissionTime || localHm();
   const status = body.patient_status || "Admitted";
   const wardId = body.wardId || "";
-  const wardName = body.wardName || "";
-  const transfers = Array.isArray(body.transfers)
-    ? body.transfers
-    : wardId || wardName
+  const wardName = ward?.wardName || body.wardName || "";
+  // The first ward is charged from the day of admission, even when entered late.
+  const transfers =
+    wardId || wardName
       ? [
           {
             wardId,
             wardName,
-            price: Number(body.bedPrice || 0),
+            price: Number(ward?.price ?? body.bedPrice ?? body.transfers?.[0]?.price) || 0,
             transferDate: admissionDate,
           },
         ]
@@ -204,16 +221,33 @@ function stayPayload(body, patient, hospitalId, ipNumber) {
     expiry_date: body.expiry_date || "",
     claimNumber: body.claimNumber || "",
     preAuthAmount: body.preAuthAmount || 0,
-    commissionEarnerType: body.commissionEarnerType,
-    commissionEarnerId: body.commissionEarnerId,
-    commissionEarnerName: body.commissionEarnerName,
-    commissionRates: body.commissionRates,
   };
 
   if (status === "Refused Admission") {
     doc.dischargeTo = body.dischargeTo || "";
   }
+  if (body.refusedAdmissionId) doc.refusedAdmissionId = String(body.refusedAdmissionId);
   return doc;
+}
+
+/** Why an admission cannot be made from this refused ER visit, or null. */
+async function refusedVisitProblem(IPAdmission, hospitalId, patient, id) {
+  if (!id) return null;
+  const visit = mongoose.Types.ObjectId.isValid(id)
+    ? await acrossBranches(() =>
+        IPAdmission.findOne({ _id: id, hospitalId }).select("patientId patient_status dischargeTo").lean(),
+      )
+    : null;
+  if (!visit || !patient || String(visit.patientId) !== String(patient._id)) {
+    return "The earlier ER record belongs to another patient. Start a new ERA form.";
+  }
+  if (visit.patient_status !== "Refused Admission") {
+    return "The earlier ER record is not a refused admission";
+  }
+  if (visit.dischargeTo === "Brought Dead") {
+    return "The earlier ER record says Brought Dead, so it cannot be used to admit";
+  }
+  return null;
 }
 
 async function findPatient(Patient, hospitalId, body) {
@@ -262,8 +296,19 @@ async function admitPatient({
     };
   }
 
+  const dateProblem = admissionDateProblem(payload.admissionDate);
+  if (dateProblem) return { httpStatus: 400, payload: { message: dateProblem } };
+  const ward = await wardFor(tenantDb, hospitalId, payload.wardId);
+
   let patient = await findPatient(Patient, hospitalId, payload);
   let createdPatient = false;
+  const refusedProblem = await refusedVisitProblem(
+    IPAdmission,
+    hospitalId,
+    patient,
+    payload.refusedAdmissionId,
+  );
+  if (refusedProblem) return { httpStatus: 409, payload: { message: refusedProblem } };
 
   if (!patient) {
     const matches = await findNamePhoneMatches(Patient, hospitalId, payload);
@@ -294,18 +339,48 @@ async function admitPatient({
     await patient.save();
     createdPatient = true;
   } else {
+    // A record id carrying someone else's name and phone is a screen mix-up.
+    // Correcting one of the two is still allowed.
+    const digits = (value) => String(value || "").replace(/\D/g, "").slice(-10);
+    const differs = (sent, stored, clean) =>
+      Boolean(clean(sent) && clean(stored)) && clean(sent) !== clean(stored);
+    if (
+      differs(payload.name, patient.name, normalizeName) &&
+      differs(payload.phone, patient.phone, digits)
+    ) {
+      return {
+        httpStatus: 409,
+        payload: {
+          code: "IDENTITY_MISMATCH",
+          message: `These details do not match ${patient.UMRNo || "the selected patient"}. Select the patient again, or choose New person.`,
+        },
+      };
+    }
     assignPersonEdits(patient, payload);
     patient.hospitalId = patient.hospitalId || hospitalId;
     await patient.save();
   }
 
+  // A person is in one bed at a time, whichever branch it is in.
   const findOpen = () =>
-    IPAdmission.findOne({
-      hospitalId,
-      patientId: patient._id,
-      patient_status: "Admitted",
-    });
+    acrossBranches(() =>
+      IPAdmission.findOne({
+        hospitalId,
+        patientId: patient._id,
+        patient_status: "Admitted",
+      }),
+    );
   const openResponse = async (open) => {
+    const elsewhere = otherBranchName(open.branchId);
+    if (elsewhere) {
+      return {
+        httpStatus: 409,
+        payload: {
+          code: "ADMITTED_ELSEWHERE",
+          message: `${patient.name} is still admitted in ${elsewhere}. Discharge them there first.`,
+        },
+      };
+    }
     if (patient.name && open.patientName !== patient.name) {
       open.patientName = patient.name;
       await open.save();
@@ -348,6 +423,7 @@ async function admitPatient({
 
   try {
     let admission = null;
+    const referrer = await referralOnEntry(tenantDb, hospitalId, payload, patient.UMRNo);
     const preferredIp = allowManualHospitalIds
       ? String(payload?.ipNumber || payload?.IPNo || payload?.ipNo || "").trim()
       : "";
@@ -378,8 +454,13 @@ async function admitPatient({
         throw ipErr;
       }
       try {
+        // A readmitted patient must not stay hidden by old discharge flags.
+        await tenantDb.model("Patient").collection.updateOne(
+          { _id: patient._id },
+          { $unset: { active: "", patient_status: "" } },
+        );
         admission = await IPAdmission.create(
-          stayPayload(payload, patient, hospitalId, ipNumber),
+          { ...stayPayload(payload, patient, hospitalId, ipNumber, ward), ...referrer },
         );
       } catch (error) {
         if (!isDuplicateKey(error)) throw error;
@@ -524,6 +605,29 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
     };
   }
 
+  // A refusal stays on record; coming back is a new admission with its own date.
+  if (
+    admission.patient_status === "Refused Admission" &&
+    payload.patient_status === "Admitted"
+  ) {
+    return {
+      httpStatus: 409,
+      payload: {
+        message: "This refusal is kept on record. Use Admit now in IPD, Refused, to admit the patient",
+      },
+    };
+  }
+
+  const dateProblem = admissionDateProblem(payload.admissionDate);
+  if (dateProblem) return { httpStatus: 400, payload: { message: dateProblem } };
+  const nextMove = admission.transfers?.[1]?.transferDate;
+  if (payload.admissionDate && nextMove && String(payload.admissionDate) > String(nextMove)) {
+    return {
+      httpStatus: 400,
+      payload: { message: "Admission date is after this patient's first ward transfer" },
+    };
+  }
+
   const prevStatus = admission.patient_status;
   const prevWardId = admission.wardId || "";
   const prevBed = admission.selectedBed || "";
@@ -556,7 +660,23 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
   }
 
   for (const key of ERA_UPDATE_KEYS) {
-    if (payload[key] !== undefined) admission[key] = payload[key];
+    if (payload[key] === undefined) continue;
+    if (key === "consultantHistory" && Array.isArray(payload[key])) {
+      // Earlier consultants stay on record even when the form sends only one.
+      const plain = JSON.parse(JSON.stringify(admission.consultantHistory || []));
+      if (payload[key].length >= plain.length) {
+        admission.consultantHistory = payload[key];
+      } else {
+        const id = (row) => String(row?.consultantId || row?.consultantName || "");
+        const known = new Set(plain.map(id));
+        admission.consultantHistory = [
+          ...plain,
+          ...payload[key].filter((row) => id(row) && !known.has(id(row))),
+        ];
+      }
+      continue;
+    }
+    admission[key] = payload[key];
   }
   const rawNote = await IPAdmission.collection.findOne(
     { _id: admission._id },
@@ -576,18 +696,18 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
     admission.markModified("personalHistory");
   }
 
-  if (holdsAfter && heldBefore && prevWardId !== nextWardId) {
+  // Correcting the admission date also corrects the first ward's charges.
+  if (payload.admissionDate && admission.transfers?.length) {
+    admission.transfers[0].transferDate = payload.admissionDate;
+  }
+  if (holdsAfter && prevWardId !== nextWardId) {
+    const ward = await wardFor(tenantDb, hospitalId, nextWardId);
+    if (ward) admission.wardName = ward.wardName;
     admission.transfers.push({
       wardId: nextWardId,
-      wardName: payload.wardName ?? admission.wardName,
-      price: Number(
-        payload.bedPrice ??
-          (Array.isArray(payload.transfers)
-            ? payload.transfers[payload.transfers.length - 1]?.price
-            : 0) ??
-          0,
-      ) || 0,
-      transferDate: localYmd(),
+      wardName: admission.wardName,
+      price: Number(ward?.price ?? payload.bedPrice) || 0,
+      transferDate: admission.transfers?.length ? localYmd() : admission.admissionDate,
     });
   }
   if (Array.isArray(payload.casualtyTreatment)) {
@@ -635,4 +755,4 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
   };
 }
 
-module.exports = { admitPatient, updateEraChart };
+module.exports = { admitPatient, updateEraChart, wardFor };

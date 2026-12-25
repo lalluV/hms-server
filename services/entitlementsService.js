@@ -27,11 +27,7 @@ function isSubscriptionAccessAllowed(hospital) {
   }
   if (hospital.subscriptionExpiry) {
     const end = new Date(hospital.subscriptionExpiry);
-    if (
-      !Number.isNaN(end.getTime()) &&
-      end.getTime() < Date.now() &&
-      status !== SUBSCRIPTION_STATUS.TRIALING
-    ) {
+    if (!Number.isNaN(end.getTime()) && end.getTime() < Date.now()) {
       return false;
     }
   }

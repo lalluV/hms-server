@@ -297,11 +297,9 @@ router.post("/stamp", upload.single("stamp"), async (req, res) => {
       return res.status(400).json({ error: "No stamp file uploaded" });
     }
 
-    const { name, description, department, category, createdBy } = req.body;
-    if (!name || !department || !category || !createdBy) {
-      return res.status(400).json({
-        error: "Missing required fields: name, department, category, createdBy",
-      });
+    const { name, description, department, category } = req.body;
+    if (!name || !department || !category) {
+      return res.status(400).json({ error: "Enter the stamp's name, department and type" });
     }
 
     // Validate file type
@@ -349,7 +347,6 @@ router.post("/stamp", upload.single("stamp"), async (req, res) => {
         description,
         department,
         category,
-        createdBy,
       },
     });
   } catch (error) {
@@ -382,7 +379,6 @@ router.post(
 
       // Validate files
       const validFiles = fileMerger.validateFiles(req.files);
-      console.log("Valid files:", fileMerger.getFileInfo(validFiles));
 
       // Merge files into single PDF
       console.log("Starting file merge process...");
@@ -567,8 +563,12 @@ function normalizeOutsideReports(raw) {
         name: String(item?.name || "").trim(),
         date: String(item?.date || "").trim(),
         parameters: kind === "lab" ? parameters : [],
+        // A study with no impression line is still listed, and says so.
         impression:
-          kind === "imaging" ? String(item?.impression || "").trim() : "",
+          kind === "imaging"
+            ? String(item?.impression || "").trim() ||
+              "Impression not stated. See the attached report."
+            : "",
       };
     })
     .filter(
@@ -1017,7 +1017,7 @@ router.post(
       }
 
       console.log(
-        `Extracting text from single PDF with AI: ${req.file.originalname} (${req.file.size} bytes)`
+        `Extracting text from single PDF with AI (${req.file.size} bytes)`
       );
 
       const extracted = await extractClinicalReportWithAi({
@@ -1166,12 +1166,8 @@ router.post(
   upload.single("consentFile"),
   async (req, res) => {
     try {
-      console.log("Consent upload request received");
-      console.log("Request body:", req.body);
-      console.log("Request file:", req.file ? "File present" : "No file");
 
       if (!req.file) {
-        console.log("No file uploaded");
         return res.status(400).json({ error: "No file uploaded" });
       }
 

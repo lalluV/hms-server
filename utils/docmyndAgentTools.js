@@ -9,6 +9,7 @@ const {
   searchMasterParameters,
   searchMasterLabItems,
 } = require("./meilisearch");
+const { localYmd } = require("./localDate");
 const {
   ACTION_ROLE_ACCESS,
   ACTION_TOOL_DEFINITIONS,
@@ -641,6 +642,7 @@ async function get_patient_summary(ctx, args) {
   if (!patient) return { error: "Patient not found" };
 
   const { presentPatient } = require("./patientFields");
+  const { acrossBranches } = require("./tenantContext");
   const IPAdmission = ctx.tenantDb.model("IPAdmission");
   const open = await IPAdmission.findOne({
     hospitalId: ctx.hospitalId,
@@ -682,10 +684,8 @@ async function get_patient_summary(ctx, args) {
       PharmacyReceipt.find({
         hospitalId: ctx.hospitalId,
         createdAt: { $gte: since },
-        $or: [
-          { patientId: patientIdStr },
-          { patientName: patient.name },
-        ],
+        // By identity only: two patients can share a name.
+        patientId: { $in: [patientIdStr, String(patient._id), patient.UMRNo] },
       })
         .sort({ createdAt: -1 })
         .limit(5)
@@ -694,10 +694,8 @@ async function get_patient_summary(ctx, args) {
       DiagnosticsReceipt.find({
         hospitalId: ctx.hospitalId,
         createdAt: { $gte: since },
-        $or: [
-          { patientId: patientIdStr },
-          { patientName: patient.name },
-        ],
+        // By identity only: two patients can share a name.
+        patientId: { $in: [patientIdStr, String(patient._id), patient.UMRNo] },
       })
         .sort({ createdAt: -1 })
         .limit(5)
@@ -724,21 +722,20 @@ async function get_patient_summary(ctx, args) {
   }
 
   const Prescription = ctx.tenantDb.model("Prescription");
-  const prescriptionRows = await Prescription.find({
-    hospitalId: ctx.hospitalId,
-    $or: [{ patientId: patient._id }, { UMRNo: patient.UMRNo }],
-  })
-    .sort({ createdAt: -1 })
-    .limit(8)
-    .lean();
-  const admission =
-    open ||
-    (await IPAdmission.findOne({
-      hospitalId: ctx.hospitalId,
-      patientId: patient._id,
-    })
-      .sort({ createdAt: -1 })
-      .lean());
+  // The medical history of a patient is shared by all branches.
+  const [prescriptionRows, lastStay] = await acrossBranches(() =>
+    Promise.all([
+      Prescription.find({
+        hospitalId: ctx.hospitalId,
+        $or: [{ patientId: patient._id }, { UMRNo: patient.UMRNo }],
+      })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean(),
+      IPAdmission.findOne({ hospitalId: ctx.hospitalId, patientId: patient._id }).sort({ createdAt: -1 }).lean(),
+    ]),
+  );
+  const admission = open || lastStay;
   const chart = admission || {};
 
   const recentNotes = (chart.doctorNotes || []).slice(-10).map((n) => ({
@@ -1059,14 +1056,18 @@ async function get_expenses(ctx, args) {
   const since = daysAgoDate(args.days || 30);
   const filter = {
     hospitalId: ctx.hospitalId,
-    createdAt: { $gte: since },
+    cancelledAt: null,
+    $or: [
+      { expenseDate: { $gte: localYmd(since) } },
+      { expenseDate: null, createdAt: { $gte: since } },
+    ],
   };
   if (args.category) {
     filter.category = { $regex: escapeRegex(args.category), $options: "i" };
   }
 
   const expenses = await Expense.find(filter)
-    .sort({ createdAt: -1 })
+    .sort({ expenseDate: -1, createdAt: -1 })
     .limit(limit)
     .lean();
 
@@ -1079,7 +1080,8 @@ async function get_expenses(ctx, args) {
       category: e.category,
       amount: e.amount,
       description: e.description || e.remarks,
-      createdAt: e.createdAt || e.createdAtOriginal,
+      paidTo: e.paidTo,
+      date: e.expenseDate || e.createdAt || e.createdAtOriginal,
     })),
   };
 }
@@ -1251,7 +1253,7 @@ function explain_hms_howto(ctx, args) {
     expenses:
       "Accountant/Admin: Expenses module to log categories and amounts. Tax reports under Tax / Accounts for GST summaries.",
     staff:
-      "HR/Admin: Staff Management for employees, attendance, shifts, and salaries. User credentials are managed under Staff / User management.",
+      "HR/Admin: Staff Management for employees, attendance, shifts, and salaries. Logins and passwords are under Staff / Employees; IT Support can set a new password in User Management.",
     insurance:
       "Insurance: configure companies, tariffs, and exclusions under Insurance. Link patient payment method to insurance on registration.",
     inventory:

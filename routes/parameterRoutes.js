@@ -8,6 +8,31 @@ const { indexHospitalDiagnostics } = require("../utils/meilisearch");
 
 applyTenantEntitlements(router, { moduleKey: "lab" });
 
+const { toNumber } = require("../utils/labResults");
+
+/** A range that reads as limits must have them the right way round. */
+function rangeProblem(body = {}) {
+  const label = { adult_male: "male", adult_female: "female", child: "child" };
+  for (const [key, name] of Object.entries(label)) {
+    const range = String(body.normal_range?.[key] || "").trim();
+    if (!range) continue;
+    const limits = range.match(/^(-?[\d.,]+)\s*(?:-|–|to)\s*(-?[\d.,]+)$/i);
+    if (limits) {
+      const [low, high] = [toNumber(limits[1]), toNumber(limits[2])];
+      if (Number.isNaN(low) || Number.isNaN(high)) return `The ${name} range "${range}" is not readable`;
+      if (low >= high) return `The ${name} range is the wrong way round: ${range}`;
+    } else if (/^[\d.,\s-]+$/.test(range)) {
+      return `Write the ${name} range as low - high, for example 13 - 17`;
+    }
+  }
+  const low = String(body.critical_values?.low ?? "").trim();
+  const high = String(body.critical_values?.high ?? "").trim();
+  if (low && Number.isNaN(toNumber(low))) return "The low critical limit must be a number";
+  if (high && Number.isNaN(toNumber(high))) return "The high critical limit must be a number";
+  if (low && high && toNumber(low) >= toNumber(high)) return "The low critical limit must be below the high one";
+  return null;
+}
+
 /** Match hospitalId whether stored as ObjectId or string */
 function hospitalIdFilter(hospitalId) {
   const key = String(hospitalId);
@@ -22,7 +47,7 @@ function escapeRegex(s) {
 async function countTestsUsingParameter(Diagnostic, hospitalId, parameterId) {
   return Diagnostic.countDocuments(
     testsUsingParameterQuery(hospitalId, parameterIdVariants(parameterId)),
-  );
+  ).setOptions({ rawPrices: true });
 }
 
 function testsUsingParameterQuery(hospitalId, ids) {
@@ -52,6 +77,7 @@ function parameterIdVariants(parameterId) {
 function reindexTestsUsingParameter(Diagnostic, Parameter, hospitalId, parameterId) {
   const ids = parameterIdVariants(parameterId);
   Diagnostic.find(testsUsingParameterQuery(hospitalId, ids))
+    .setOptions({ rawPrices: true })
     .lean()
     .then((docs) => {
       if (!docs.length) return null;
@@ -196,7 +222,9 @@ router.post("/from-master/:masterId", async (req, res) => {
       parameterId: masterParameter._id,
     });
 
+    const taken = (name) => res.status(409).json({ message: `"${name}" already exists. Edit that parameter instead.` });
     if (existing) {
+      if (req.body.failIfExists) return taken(existing.name);
       return res.status(200).json(existing);
     }
 
@@ -205,6 +233,7 @@ router.post("/from-master/:masterId", async (req, res) => {
       name: new RegExp(`^${escapeRegex(masterParameter.name)}$`, "i"),
     });
     if (existingByName) {
+      if (req.body.failIfExists) return taken(existingByName.name);
       // Link to master if not already linked
       if (!existingByName.parameterId) {
         existingByName.parameterId = masterParameter._id;
@@ -270,8 +299,14 @@ router.post("/", async (req, res) => {
       name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
     });
     if (existingByName) {
+      // The setup form must say so; other callers reuse the one that exists.
+      if (req.body.failIfExists) {
+        return res.status(409).json({ message: `"${existingByName.name}" already exists. Edit that parameter instead.` });
+      }
       return res.status(200).json(existingByName);
     }
+    const problem = rangeProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
 
     const parameter = new Parameter({
       name,
@@ -300,6 +335,8 @@ router.put("/:id", async (req, res) => {
     if (body.units !== undefined && !String(body.units || "").trim()) {
       body.units = "-";
     }
+    const problem = rangeProblem(body);
+    if (problem) return res.status(400).json({ message: problem });
     const parameter = await Parameter.findOneAndUpdate(
       {
         $and: [{ _id: req.params.id }, hospitalIdFilter(req.hospitalId)],

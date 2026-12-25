@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { assertFresh } = require("./linkExpiry");
 
 /**
  * Signed token for public lab report view links (same shape as prescription tokens).
@@ -110,6 +111,8 @@ function verifyLabReportToken(token) {
   if (!payload.h || !payload.r) {
     throw new Error("Invalid token payload.");
   }
+
+  assertFresh(payload.iat);
 
   return {
     hospitalId: payload.h,

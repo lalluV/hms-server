@@ -1,3 +1,4 @@
+const { escapeRegex } = require("../utils/text");
 // routes/masterLabItems.js
 const express = require("express");
 const router = express.Router();
@@ -36,11 +37,11 @@ router.get("/", async (req, res) => {
     // Search filter
     if (search) {
       query.$or = [
-        { item_code: { $regex: search, $options: "i" } },
-        { name: { $regex: search, $options: "i" } },
-        { description: { $regex: search, $options: "i" } },
-        { manufacturer: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
+        { item_code: { $regex: escapeRegex(search), $options: "i" } },
+        { name: { $regex: escapeRegex(search), $options: "i" } },
+        { description: { $regex: escapeRegex(search), $options: "i" } },
+        { manufacturer: { $regex: escapeRegex(search), $options: "i" } },
+        { category: { $regex: escapeRegex(search), $options: "i" } },
       ];
     }
 
@@ -370,11 +371,11 @@ router.get("/search/autocomplete", async (req, res) => {
     const query = {
       active: active === "true" || active === true,
       $or: [
-        { item_code: { $regex: q, $options: "i" } },
-        { name: { $regex: q, $options: "i" } },
-        { description: { $regex: q, $options: "i" } },
-        { manufacturer: { $regex: q, $options: "i" } },
-        { category: { $regex: q, $options: "i" } },
+        { item_code: { $regex: escapeRegex(q), $options: "i" } },
+        { name: { $regex: escapeRegex(q), $options: "i" } },
+        { description: { $regex: escapeRegex(q), $options: "i" } },
+        { manufacturer: { $regex: escapeRegex(q), $options: "i" } },
+        { category: { $regex: escapeRegex(q), $options: "i" } },
       ],
     };
 

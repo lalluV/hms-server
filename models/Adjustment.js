@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { branchFieldPlugin } = require("../utils/branchScope");
 
 const adjustmentSchema = new mongoose.Schema(
   {
@@ -8,6 +9,8 @@ const adjustmentSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    /** Whose stock was corrected. */
+    module: { type: String, default: "pharmacy" },
     reference: { type: String, index: true },
     date: { type: Date, default: Date.now },
     items: [mongoose.Schema.Types.Mixed],
@@ -20,5 +23,8 @@ const adjustmentSchema = new mongoose.Schema(
 );
 
 adjustmentSchema.index({ hospitalId: 1, createdAt: -1 });
+
+// Belongs to the branch it was made in; without one, to the main branch.
+adjustmentSchema.plugin(branchFieldPlugin);
 
 module.exports = mongoose.model("Adjustment", adjustmentSchema);

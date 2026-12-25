@@ -79,7 +79,7 @@ router.post("/chat", async (req, res) => {
       tenantDb: req.tenantDb,
       hospitalId: req.hospitalId,
       user: req.user,
-      userName: userName || req.user?.name,
+      userName: req.user?.name || userName,
       messages: messages || [],
       pageContext,
       confirmActionId,
