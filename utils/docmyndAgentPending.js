@@ -80,5 +80,4 @@ module.exports = {
   clearDraft,
   getByActionId,
   toClientPending,
-  TTL_MS,
 };

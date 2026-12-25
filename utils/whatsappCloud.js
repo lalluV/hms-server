@@ -601,9 +601,7 @@ function mapWhatsAppHttpError(error, res) {
 }
 
 module.exports = {
-  TEMPLATE_CATALOG,
   normalizeDestination,
-  sendWhatsAppTemplate,
   sendWhatsAppTextMessage,
   sendPrescriptionWhatsApp,
   sendAppointmentWhatsApp,

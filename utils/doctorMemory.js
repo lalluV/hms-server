@@ -422,9 +422,6 @@ function normalizeBulletKey(text) {
   return normalizeText(text);
 }
 
-const NOTE_FILLER =
-  /\b(c\/o|h\/o|c o|h o|since|for|with|associated|and|the|of|in|on|to|a|an|days?|weeks?|months?|years?|history|complaints?|mild|moderate|severe|high|grade|low|ago)\b/g;
-
 /**
  * Collapse near-duplicate note lines:
  * "Fever 3 days" / "Fever since 3 days" / "H/o fever 3 days" -> "fever"
@@ -1672,15 +1669,8 @@ async function suggestFromPractice({
   };
 }
 
-// Backwards-compatible stubs for any legacy invocation
-async function upsertClinicalCase() {
-  return null;
-}
 async function syncClinicalCasesFromPatient() {
   return { indexed: 0 };
-}
-async function clearClinicalCasesForTenant() {
-  return { deleted: 0 };
 }
 async function backfillClinicalCasesForTenant() {
   return { ok: true, message: "Direct prescription crawl active" };
@@ -1690,19 +1680,8 @@ async function rebuildClinicalCasesForTenant() {
 }
 
 module.exports = {
-  buildSearchContext,
-  buildCaseFromPrescription,
   suggestFromPractice,
-  upsertClinicalCase,
   syncClinicalCasesFromPatient,
-  clearClinicalCasesForTenant,
   backfillClinicalCasesForTenant,
   rebuildClinicalCasesForTenant,
-  normalizeMedKey,
-  normalizeLabKey,
-  normalizeBulletKey,
-  normalizeNoteIdeaKey,
-  caseMatchesContext,
-  scoreCase,
-  MIN_SIMILAR_CASES,
 };

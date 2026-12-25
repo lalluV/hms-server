@@ -63,4 +63,4 @@ async function visitEditRefusal(req, visit, patch) {
   return null;
 }
 
-module.exports = { isAdmin, isClinical, canSign, stayEditRefusal, visitEditRefusal, onlyBillingMarks };
+module.exports = { isAdmin, canSign, stayEditRefusal, visitEditRefusal };

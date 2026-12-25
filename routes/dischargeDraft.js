@@ -454,7 +454,7 @@ router.get("/:umrNo", async (req, res) => {
  */
 router.post("/:umrNo", async (req, res) => {
   try {
-    const { DischargeSummary, IPAdmission, Patient } = getModels(req);
+    const { DischargeSummary, IPAdmission } = getModels(req);
     const umrNo = req.params.umrNo;
     const hospitalId = req.hospitalId;
     const resolved = await resolveAdmissionId(IPAdmission, {

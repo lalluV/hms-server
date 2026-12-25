@@ -653,5 +653,4 @@ async function runDocMyndAgent({
 
 module.exports = {
   runDocMyndAgent,
-  checkRateLimit,
 };

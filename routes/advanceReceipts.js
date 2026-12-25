@@ -5,7 +5,7 @@ const { escapeRegex } = require("../utils/text");
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter } = require("../utils/branchScope");
 
 const { rejectClinicalBilling } = require("../utils/clinicalMode");
 const { billProblem, saveReceipt } = require("../utils/finalBill");

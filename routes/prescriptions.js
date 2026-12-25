@@ -1447,7 +1447,6 @@ router.put("/:id", async (req, res) => {
 router.delete("/:id", async (req, res) => {
   try {
     const Prescription = req.tenantDb.model("Prescription");
-    const Patient = req.tenantDb.model("Patient");
     const rawId = decodeURIComponent(String(req.params.id || "").trim());
 
     const orConditions = [{ prescriptionId: rawId }];

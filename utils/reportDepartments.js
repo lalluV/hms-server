@@ -25,4 +25,4 @@ function isReportDeptName(value) {
   return REPORT_DEPT_REGEX.test(String(value || "").trim());
 }
 
-module.exports = { REPORT_DEPARTMENT_NAMES, REPORT_DEPT_REGEX, isReportDeptName };
+module.exports = { REPORT_DEPT_REGEX, isReportDeptName };

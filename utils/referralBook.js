@@ -266,4 +266,4 @@ function periodReport(rows, payouts, start, end) {
   };
 }
 
-module.exports = { DEFAULT_RULES, DEPARTMENTS, buildRows, dayOf, eventRow, hasReferrer, periodReport, stayKey, visitKey };
+module.exports = { DEFAULT_RULES, DEPARTMENTS, buildRows, eventRow, hasReferrer, periodReport, stayKey, visitKey };

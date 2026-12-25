@@ -213,8 +213,6 @@ function buildReviewQueue(validation) {
 }
 
 module.exports = {
-  DIAGNOSTIC_RECORD_FIELDS,
-  PARAMETER_RECORD_FIELDS,
   buildReviewQueue,
   validateMasterLabCatalog,
 };

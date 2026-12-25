@@ -13,7 +13,7 @@ const {
 const mongoose = require("mongoose");
 const { outstanding, round } = require("../utils/billBalance");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch, stockScope, followBranch } = require("../utils/branchScope");
+const { applyBranchFilter, hasBranch, stockScope, followBranch } = require("../utils/branchScope");
 const { raisedBy, staffName } = require("../utils/staffName");
 const { escapeRegex } = require("../utils/text");
 const { saveNumbered } = require("../utils/pharmacyBillNo");

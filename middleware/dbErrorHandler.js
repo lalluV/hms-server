@@ -3,59 +3,7 @@
  * Handles database connection errors, retries, and provides user-friendly messages
  */
 
-const RETRY_DELAY = 1000; // 1 second
-const MAX_RETRIES = 3;
-
-/**
- * Wrap database operations with error handling and retry logic
- */
-async function withRetry(operation, options = {}) {
-  const { maxRetries = MAX_RETRIES, retryDelay = RETRY_DELAY } = options;
-  let lastError;
-
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      return await operation();
-    } catch (error) {
-      lastError = error;
-      console.error(`❌ Database operation failed (attempt ${attempt}/${maxRetries}):`, error.message);
-
-      // Don't retry on certain errors
-      if (isNonRetryableError(error)) {
-        break;
-      }
-
-      // Wait before retrying
-      if (attempt < maxRetries) {
-        await new Promise((resolve) => setTimeout(resolve, retryDelay * attempt));
-      }
-    }
-  }
-
-  throw lastError;
-}
-
-/**
- * Check if error should not be retried
- */
-function isNonRetryableError(error) {
-  // Don't retry validation errors, authentication errors, etc.
-  const nonRetryableCodes = [
-    11000, // Duplicate key error
-    121, // Document failed validation
-  ];
-
-  if (error.code && nonRetryableCodes.includes(error.code)) {
-    return true;
-  }
-
-  // Don't retry authorization errors
-  if (error.message && error.message.includes("auth")) {
-    return true;
-  }
-
-  return false;
-}
+// 1 second
 
 /**
  * Get user-friendly error message
@@ -115,20 +63,7 @@ function dbErrorHandler(err, req, res, next) {
   });
 }
 
-/**
- * Async route handler wrapper with error handling
- */
-function asyncHandler(fn) {
-  return (req, res, next) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
-}
-
 module.exports = {
-  withRetry,
-  getUserFriendlyMessage,
-  isNonRetryableError,
   dbErrorHandler,
-  asyncHandler,
 };
 

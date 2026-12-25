@@ -198,53 +198,6 @@ async function closeAllTenantConnections() {
 }
 
 /**
- * Get connection statistics
- * @returns {Object} Connection stats
- */
-function getConnectionStats() {
-  const stats = {
-    activeTenants: tenantConnections.size,
-    tenants: [],
-    master: {
-      connected: masterConnection?.connection?.readyState === 1,
-      readyState: masterConnection?.connection?.readyState,
-    },
-  };
-
-  tenantConnections.forEach((connection, hospitalId) => {
-    stats.tenants.push({
-      hospitalId,
-      dbName: getTenantDatabaseName(hospitalId),
-      readyState: connection.readyState,
-      connected: connection.readyState === 1,
-    });
-  });
-
-  return stats;
-}
-
-/**
- * Check if a tenant database exists
- * @param {string} hospitalId - The hospital ObjectId
- * @returns {Promise<boolean>} True if database exists
- */
-async function tenantDatabaseExists(hospitalId) {
-  try {
-    const connection = await getTenantConnection(hospitalId);
-    const admin = connection.db.admin();
-    const { databases } = await admin.listDatabases();
-    const dbName = getTenantDatabaseName(hospitalId);
-    return databases.some((db) => db.name === dbName);
-  } catch (error) {
-    console.error(
-      `❌ Error checking tenant database existence for hospital ${hospitalId}:`,
-      error,
-    );
-    return false;
-  }
-}
-
-/**
  * Get or create the shared multi-tenant database connection (hms_shared).
  * All shared-tier hospitals use this single pool instead of per-tenant DBs.
  * @returns {Promise<mongoose.Connection>} Shared database connection
@@ -304,14 +257,6 @@ async function getSharedConnection() {
 }
 
 /**
- * Get master database connection
- * @returns {mongoose.Connection} Master database connection
- */
-function getMasterConnection() {
-  return mongoose.connection;
-}
-
-/**
  * Close every database connection. Called by server.js during graceful shutdown.
  */
 async function closeAllDatabases() {
@@ -331,10 +276,5 @@ module.exports = {
   getTenantConnection,
   getSharedConnection,
   getTenantDatabaseName,
-  closeTenantConnection,
-  closeAllTenantConnections,
-  getConnectionStats,
-  tenantDatabaseExists,
-  getMasterConnection,
   closeAllDatabases,
 };

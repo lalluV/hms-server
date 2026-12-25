@@ -674,7 +674,6 @@ async function computeDashboardStatistics(tenantDb, hospitalId, timeframeQuery, 
 
 
 module.exports = {
-  HOSPITAL_TZ,
   calendarToday,
   eventDateExpr,
   dayKeyExpr,

@@ -1,4 +1,3 @@
-const mongoose = require("mongoose");
 const {
   getTenantConnection,
   getTenantDatabaseName,
@@ -250,44 +249,9 @@ async function getDatabaseStats(hospitalId) {
   }
 }
 
-/**
- * Delete a tenant database (USE WITH EXTREME CAUTION)
- * @param {string} hospitalId - Hospital ObjectId
- * @returns {Promise<Object>} Deletion result
- */
-async function deleteTenantDatabase(hospitalId) {
-  try {
-    console.log(`⚠️  WARNING: Deleting database for hospital ${hospitalId}`);
-    
-    const connection = await getTenantConnection(hospitalId);
-    await connection.dropDatabase();
-    
-    console.log(`✅ Database deleted for hospital ${hospitalId}`);
-    
-    return {
-      success: true,
-      hospitalId,
-      message: "Tenant database deleted successfully",
-    };
-  } catch (error) {
-    console.error(`❌ Error deleting database:`, error);
-    return {
-      success: false,
-      hospitalId,
-      error: error.message,
-      message: "Failed to delete tenant database",
-    };
-  }
-}
-
 module.exports = {
   provisionTenantDatabase,
   isDatabaseProvisioned,
   getDatabaseStats,
-  deleteTenantDatabase,
-  createCollections,
-  createIndexes,
-  seedInitialData,
-  verifyDatabase,
 };
 

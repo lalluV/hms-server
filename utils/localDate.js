@@ -54,4 +54,4 @@ function isDay(value) {
   return DATE_ONLY.test(String(value)) && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-module.exports = { HOSPITAL_TZ, isDay, localYmd, localHm, rangeStart, rangeEnd };
+module.exports = { isDay, localYmd, localHm, rangeStart, rangeEnd };

@@ -972,18 +972,8 @@ async function buildMasterLabCatalog({
 }
 
 module.exports = {
-  DEFAULT_FILES,
-  GROUPS,
   buildMasterLabCatalog,
-  choosePreferredFormats,
-  compactCodeFromName,
-  generateDeterministicCodes,
   inferIndianUnits,
-  normalizeIndianUnit,
-  normalizeDiagnosticRows,
   normalizeLookup,
   normalizeParameterRows,
-  readWorkbookRows,
-  slugifyCode,
-  titleCaseClinical,
 };

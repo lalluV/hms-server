@@ -1,5 +1,5 @@
 const express = require("express");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter } = require("../utils/branchScope");
 const mongoose = require("mongoose");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");

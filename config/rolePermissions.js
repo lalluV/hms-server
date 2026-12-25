@@ -119,19 +119,11 @@ function canAssignRole(actorRole, targetRole) {
   return false;
 }
 
-function allowedAssignableRoles(actorRole) {
-  return ALL_STAFF_ROLES.filter((role) => canAssignRole(actorRole, role));
-}
-
 module.exports = {
   ALL_STAFF_ROLES,
-  ALL_PERMISSIONS,
-  ROLE_PERMISSIONS,
   normalizeRole,
-  getPermissionsForRole,
   hasPermission,
   canManageTargetRole,
   canResetPasswordOf,
   canAssignRole,
-  allowedAssignableRoles,
 };

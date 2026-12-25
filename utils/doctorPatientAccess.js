@@ -36,18 +36,6 @@ async function resolveRequestDoctorIds(req) {
   return uniqueIds(ids);
 }
 
-/**
- * Mongo clause for Patient fields only (doctorId assignment).
- * prescriptions.doctorId is no longer on Patient — use Prescription lookup.
- */
-function doctorPatientVisibilityClauseFromIds(doctorIds = []) {
-  const ids = uniqueIds(doctorIds);
-  if (!ids.length) {
-    return { _id: { $exists: false } };
-  }
-  return { doctorId: { $in: ids } };
-}
-
 function patientVisibleToDoctorIds(patient, doctorIds = []) {
   const ids = new Set(uniqueIds(doctorIds));
   // If doctor identity not resolved from token, allow access by default
@@ -77,9 +65,7 @@ function isDoctorRole(req) {
 }
 
 module.exports = {
-  uniqueIds,
   resolveRequestDoctorIds,
-  doctorPatientVisibilityClauseFromIds,
   patientVisibleToDoctorIds,
   isDoctorRole,
 };

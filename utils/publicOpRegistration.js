@@ -77,11 +77,6 @@ function checkPublicOpRateLimit(req) {
   };
 }
 
-/** Test helper — clears in-memory buckets between cases. */
-function resetPublicOpRateLimit() {
-  rateBuckets.clear();
-}
-
 function assertHospitalAllowsPublicOp(hospital) {
   if (!hospital || hospital.active === false) {
     return {
@@ -322,13 +317,11 @@ function toPublicRegistrationResponse(patient, { created, consultantDoctor }) {
 }
 
 module.exports = {
-  sanitizePhone,
   normalizeName,
   normalizeAge,
   normalizeGender,
   buildPublicRegistrationKey,
   checkPublicOpRateLimit,
-  resetPublicOpRateLimit,
   assertHospitalAllowsPublicOp,
   validatePublicOpPayload,
   listPublicConsultantDoctors,
@@ -337,6 +330,4 @@ module.exports = {
   addReturningPatientToToday,
   buildTrustedPublicPatientDoc,
   toPublicRegistrationResponse,
-  RATE_LIMIT,
-  RATE_WINDOW_MS,
 };

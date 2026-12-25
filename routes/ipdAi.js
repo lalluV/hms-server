@@ -920,7 +920,7 @@ router.post("/review-followup", async (req, res) => {
  * Live plain-text token stream confirming doctor's instruction in real-time.
  */
 router.post("/review-followup/reply-stream", async (req, res) => {
-  const { instruction, currentChart, clinicalSetting = "ipd" } = req.body || {};
+  const { instruction, clinicalSetting = "ipd" } = req.body || {};
 
   if (!instruction || typeof instruction !== "string" || !instruction.trim()) {
     res.status(400).end("instruction is required");

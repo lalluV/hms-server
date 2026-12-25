@@ -540,7 +540,4 @@ module.exports = {
   calculateBillBreakdown,
   calculateInsuranceCoverage,
   calculateWardChargesWithDailyInsurance,
-  getBillingEndDate,
-  isTariffValid,
-  matchesCompanyId,
 };

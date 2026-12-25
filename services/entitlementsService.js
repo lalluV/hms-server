@@ -107,18 +107,6 @@ function buildEntitlements(hospital) {
 }
 
 /**
- * @param {import("mongoose").Model} HospitalModel
- * @param {string} hospitalId
- * @returns {Promise<object|null>}
- */
-async function getEntitlementsByHospitalId(HospitalModel, hospitalId) {
-  if (!hospitalId) return null;
-  const hospital = await HospitalModel.findById(hospitalId).lean();
-  if (!hospital) return null;
-  return buildEntitlements(hospital);
-}
-
-/**
  * @param {import("mongoose").Document|object} hospital
  * @returns {object}
  */
@@ -128,9 +116,6 @@ function toClientPayloadFromHospital(hospital) {
 
 module.exports = {
   buildEntitlements,
-  getEntitlementsByHospitalId,
   toClientPayloadFromHospital,
   isSubscriptionAccessAllowed,
-  SUBSCRIPTION_STATUS,
-  BLOCKED_STATUSES,
 };

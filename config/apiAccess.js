@@ -10,7 +10,6 @@ const CLINICAL = ["Doctor", "MO", "Nurse"];
 const PRESCRIBERS = ["Doctor", "MO"];
 const DESK = ["Receptionist", "PRO"];
 const LAB = ["LabTechnician", "RadiologyTechnician", "Phlebotomist"];
-const NON_PATIENT = ["HR Manager", "IT Support"];
 /** Everyone who works with patients; not HR or IT. */
 const PATIENT_STAFF = [...CLINICAL, ...DESK, ...LAB, "Pharmacist", "Accountant"];
 
@@ -75,4 +74,4 @@ function isAllowed(role, method, path) {
   return !rule || rule[2].includes(type);
 }
 
-module.exports = { isAllowed, RULES, CLINICAL, PRESCRIBERS, NON_PATIENT };
+module.exports = { isAllowed, CLINICAL, PRESCRIBERS };

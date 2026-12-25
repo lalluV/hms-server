@@ -824,16 +824,12 @@ function buildVitalsEntry(vitalsInput = {}, actorName) {
 }
 
 module.exports = {
-  isSameCalendarDay,
   summarizeVisit,
   sortVisitsNewestFirst,
   findReusableVisit,
   findTargetVisit,
   parseFrequency,
   parseDuration,
-  isSameMedicine,
-  dedupeMedicineList,
-  dedupeTestList,
   processMedicinesForRx,
   processLabsForRx,
   applyStopMedicines,
@@ -841,12 +837,8 @@ module.exports = {
   mergeTests,
   mergeNoteText,
   formatMedicinePreview,
-  normalizeIncomingMedicine,
-  medicineLabel,
   analyzePrescriptionGaps,
   buildGapComposeDraft,
   formatCompletionNudge,
   buildVitalsEntry,
-  getLatestVitals,
-  hasText,
 };

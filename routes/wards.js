@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter } = require("../utils/branchScope");
 
 const { clean, emptyBed, wardNamed, wardProblem } = require("../utils/wardRules");
 

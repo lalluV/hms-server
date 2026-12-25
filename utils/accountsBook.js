@@ -239,4 +239,4 @@ function dues(book, { finalFor = new Set(), openStays = new Set() } = {}) {
   return rows.sort((a, b) => (a.dueDate || a.day).localeCompare(b.dueDate || b.day));
 }
 
-module.exports = { PAYMENT_METHODS, dues, expenseDay, isStockCost, methodOf, movements, owedOn, totalsOf };
+module.exports = { PAYMENT_METHODS, dues, expenseDay, isStockCost, movements, owedOn, totalsOf };

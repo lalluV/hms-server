@@ -192,4 +192,4 @@ function buildPharmacyReport(receipts, stockItems, now) {
   };
 }
 
-module.exports = { buildPharmacyReport, stockReport, saleLines, purchaseLines };
+module.exports = { buildPharmacyReport, saleLines };

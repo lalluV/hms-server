@@ -150,5 +150,5 @@ function isFullyReported(items = []) {
 const testsIn = (item) => (isPackage(item) ? item.includedTests : [item]);
 
 module.exports = {
-  ResultError, APPROVER_ROLES, RESULT_ROLES, stampResults, isFullyReported, criticalSide, toNumber, testsIn, filled,
+  APPROVER_ROLES, stampResults, isFullyReported, criticalSide, toNumber, testsIn, filled,
 };

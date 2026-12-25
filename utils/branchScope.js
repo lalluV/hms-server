@@ -446,8 +446,6 @@ module.exports = {
   branchRule,
   otherBranchName,
   otherBranchRefusal,
-  DEFAULT_BRANCH_NAME,
-  DEFAULT_BRANCH_CODE,
   branchFieldPlugin,
   branchFilter,
   applyBranchFilter,

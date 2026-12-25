@@ -326,8 +326,6 @@ async function loadOpenAdmissionMap(IPAdmission, hospitalId, patientIds) {
 }
 
 module.exports = {
-  PERSON_KEYS,
-  LEGACY_PATIENT_KEYS,
   normalizeName,
   pickPerson,
   assignPersonEdits,

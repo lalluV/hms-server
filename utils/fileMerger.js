@@ -1,6 +1,5 @@
 const { PDFDocument } = require("pdf-lib");
 const sharp = require("sharp");
-const fs = require("fs");
 const path = require("path");
 
 class FileMerger {

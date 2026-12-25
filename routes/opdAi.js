@@ -463,61 +463,6 @@ function extractJsonObject(str) {
   return str;
 }
 
-function repairTruncatedJsonObject(text) {
-  let s = String(text || "").trim();
-  if (!s) throw new Error("Empty JSON");
-
-  s = s.replace(
-    /,\s*"[^"\\]*(?:\\.[^"\\]*)*"\s*:\s*"[^"\\]*(?:\\.[^"\\]*)*$/,
-    "",
-  );
-  s = s.replace(/,\s*"[^"\\]*(?:\\.[^"\\]*)*"\s*:\s*[^,}\]]*$/, "");
-  s = s.replace(/,\s*"[^"\\]*(?:\\.[^"\\]*)*$/, "");
-  s = s.replace(/,\s*$/, "");
-
-  let inString = false;
-  let escape = false;
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i];
-    if (escape) {
-      escape = false;
-      continue;
-    }
-    if (ch === "\\" && inString) {
-      escape = true;
-      continue;
-    }
-    if (ch === '"') inString = !inString;
-  }
-  if (inString) s += '"';
-
-  const stack = [];
-  inString = false;
-  escape = false;
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s[i];
-    if (escape) {
-      escape = false;
-      continue;
-    }
-    if (ch === "\\" && inString) {
-      escape = true;
-      continue;
-    }
-    if (ch === '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString) continue;
-    if (ch === "{" || ch === "[") stack.push(ch);
-    else if (ch === "}" || ch === "]") stack.pop();
-  }
-  while (stack.length) {
-    s += stack.pop() === "{" ? "}" : "]";
-  }
-  return JSON.parse(s);
-}
-
 function parseFollowUpDeltaJson(content) {
   // A cut-off reply must be asked for again, never patched up and applied.
   return JSON.parse(extractJsonObject(content));

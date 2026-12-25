@@ -50,7 +50,6 @@ const { syncClinicalCasesFromPatient } = require("../utils/doctorMemory");
 const { admitPatient } = require("../utils/admitPatient");
 const { filterReceiptsForEvent } = require("../utils/visitReceiptScope");
 const {
-  pickPerson,
   presentPatient,
   attachLatestDischargedStay,
   objectIds,

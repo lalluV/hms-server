@@ -48,4 +48,4 @@ function editMedicine(previous, changes) {
 const missingMessage = (names) =>
   `No match on this chart for ${names.join(", ")}, so nothing was removed for it.`;
 
-module.exports = { findMedicine, editMedicine, missingMessage, plainName };
+module.exports = { findMedicine, editMedicine, missingMessage };

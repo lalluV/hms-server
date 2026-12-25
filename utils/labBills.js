@@ -139,4 +139,4 @@ async function markReturned(Model, hospitalId, returnBill) {
   throw new Error("The original bill could not be marked as returned");
 }
 
-module.exports = { LAB_SERIES, saleProblem, purchaseProblem, labStockMoves, claimIndent, markReturned, testKey };
+module.exports = { LAB_SERIES, saleProblem, purchaseProblem, labStockMoves, claimIndent, markReturned };

@@ -442,30 +442,9 @@ const TENANT_MODELS = [
   "ActivityLog",
 ];
 
-/**
- * Helper function to get a model from a tenant connection
- * @param {mongoose.Connection} connection - Tenant database connection
- * @param {string} modelName - Name of the model to get
- * @returns {mongoose.Model} The model instance
- */
-function getTenantModel(connection, modelName) {
-  if (!connection) {
-    throw new Error("Tenant connection is required");
-  }
-
-  if (!connection.models[modelName]) {
-    throw new Error(
-      `Model ${modelName} is not registered on this connection. Please check registerTenantModels().`,
-    );
-  }
-
-  return connection.models[modelName];
-}
-
 module.exports = {
   registerTenantModels,
   dropLegacyGlobalUmrIndex,
-  getTenantModel,
   TENANT_MODELS,
   // Export schemas for reference
   schemas: {

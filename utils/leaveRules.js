@@ -49,4 +49,4 @@ async function leaveOwner(tenantDb, hospitalId, staff) {
   };
 }
 
-module.exports = { STATUSES, calculateLeaveDays, checkLeave, findOverlap, leaveOwner };
+module.exports = { STATUSES, checkLeave, findOverlap, leaveOwner };

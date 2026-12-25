@@ -75,11 +75,4 @@ function createRateLimiter(options = {}) {
   };
 }
 
-/** Key by authenticated principal when available, falling back to IP. */
-function userOrIpKey(req) {
-  if (req.user && req.user.id) return `u:${req.user.id}`;
-  if (req.adminUser && req.adminUser.id) return `a:${req.adminUser.id}`;
-  return `ip:${defaultKey(req)}`;
-}
-
-module.exports = { createRateLimiter, userOrIpKey };
+module.exports = { createRateLimiter };

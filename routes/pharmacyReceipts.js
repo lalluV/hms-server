@@ -4,7 +4,7 @@ const express = require("express");
 const { writeAuditLog } = require("../utils/auditLog");
 const router = express.Router();
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch, stockScope, followBranch } = require("../utils/branchScope");
+const { applyBranchFilter, hasBranch, stockScope, followBranch } = require("../utils/branchScope");
 
 const { claimReturn, saleLines, purchaseLines } = require("../utils/returnGuard");
 const { moveStock, stockMovesFor } = require("../utils/pharmacyStock");

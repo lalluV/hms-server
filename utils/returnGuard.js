@@ -106,4 +106,4 @@ async function claimReturn({ Model, hospitalId, originalReceiptId, originalType,
   throw new ReturnError("This bill was changed by someone else. Try again");
 }
 
-module.exports = { claimReturn, saleLines, purchaseLines, testLines, ReturnError };
+module.exports = { claimReturn, saleLines, purchaseLines, testLines };

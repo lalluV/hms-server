@@ -26,7 +26,7 @@ const hospitalDiagnosticsIndex = client.index("hospital_diagnostics");
 async function initializeMeilisearch() {
   try {
     console.log("🔍 Initializing Meilisearch for master data...");
-    const health = await client.health();
+    await client.health();
     console.log("✅ Meilisearch server is reachable");
 
     // Configure Master Medicines index — brand description ranks before generics
@@ -1193,7 +1193,6 @@ module.exports = {
   indexMasterMedicine,
   deleteMasterMedicine,
   searchMasterMedicines,
-  indexAllMasterMedicines,
   // Master Diagnostics
   indexMasterDiagnostic,
   deleteMasterDiagnostic,
@@ -1208,7 +1207,6 @@ module.exports = {
   indexMasterLabItem,
   deleteMasterLabItem,
   searchMasterLabItems,
-  indexAllMasterLabItems,
   // Hospital diagnostics (order / lab list search)
   indexHospitalDiagnostic,
   indexHospitalDiagnostics,

@@ -1518,9 +1518,6 @@ async function executeTool(toolName, args, ctx) {
 }
 
 module.exports = {
-  ROLE_TOOL_ACCESS,
   getToolsForRole,
-  roleCanUseTool,
   executeTool,
-  CLINICAL_ROLES,
 };

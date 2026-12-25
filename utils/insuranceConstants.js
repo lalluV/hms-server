@@ -50,7 +50,6 @@ function emptyBillBreakdown() {
 
 module.exports = {
   INSURANCE_SERVICE_KEYS,
-  SERVICE_KEY_ALIASES,
   normalizeInsuranceServiceKey,
   emptyBillBreakdown,
 };

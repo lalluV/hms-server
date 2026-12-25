@@ -11,7 +11,6 @@ const { applyBranchFilter, branchFilter, hasBranch, stockScope } = require("../u
 applyTenantEntitlements(router, { moduleKey: "pharmacy" });
 const multer = require("multer");
 const { deductStock } = require("../utils/pharmacyStock");
-const path = require("path");
 const axios = require("axios");
 const { scanPharmacyInvoice } = require("../services/pharmacyInvoiceAiService");
 

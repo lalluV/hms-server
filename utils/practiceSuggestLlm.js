@@ -780,6 +780,4 @@ module.exports = {
   buildNotePillsFromHints,
   mergeNotePills,
   countNotePills,
-  normalizeLlmNotePills,
-  bulletAlreadyInNote,
 };

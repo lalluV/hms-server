@@ -3,7 +3,7 @@ const express = require("express");
 const router = express.Router();
 const MasterLabItem = require("../models/MasterLabItem");
 const { applyTenantEntitlements } = require("../utils/applyTenantEntitlements");
-const { applyBranchFilter, branchFilter, hasBranch } = require("../utils/branchScope");
+const { applyBranchFilter } = require("../utils/branchScope");
 
 const { staffName } = require("../utils/staffName");
 const { saveNumbered } = require("../utils/pharmacyBillNo");

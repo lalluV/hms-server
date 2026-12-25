@@ -141,5 +141,5 @@ function insurerShare(calculated, claim, totalBill, { auto = true } = {}) {
 }
 
 module.exports = {
-  addDays, claimState, dayOf, daysBetween, finalBillMoney, insurerShare, keyOf, moneyOfCases, processingDays, sumMoney, visitBills,
+  claimState, dayOf, daysBetween, finalBillMoney, insurerShare, keyOf, moneyOfCases, processingDays, visitBills,
 };

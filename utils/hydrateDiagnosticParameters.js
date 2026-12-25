@@ -317,20 +317,6 @@ function hydrateParametersArray(parameters, paramMap) {
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 }
 
-function normalizeIncludedTestsForStorage(includedTests = []) {
-  if (!Array.isArray(includedTests)) return [];
-  return includedTests.map((t) => ({
-    id: t.id || t._id || t.code || "",
-    code: t.code || "",
-    name: t.name || "",
-    deptname: t.deptname || "",
-    subdeptname: t.subdeptname || "",
-    price: t.price,
-    mrp: t.mrp,
-    parameters: normalizeParametersForStorage(t.parameters || []),
-  }));
-}
-
 async function hydrateDiagnostics(ParameterModel, diagnosticsInput) {
   const list = Array.isArray(diagnosticsInput)
     ? diagnosticsInput
@@ -385,29 +371,6 @@ async function hydrateDiagnostics(ParameterModel, diagnosticsInput) {
   }));
 
   return Array.isArray(diagnosticsInput) ? hydrated : hydrated[0];
-}
-
-function normalizeDiagnosticBody(body = {}) {
-  const next = { ...body };
-  if (Object.prototype.hasOwnProperty.call(body, "parameters")) {
-    next.parameters = normalizeParametersForStorage(body.parameters);
-  }
-  if (Object.prototype.hasOwnProperty.call(body, "includedTests")) {
-    next.includedTests = normalizeIncludedTestsForStorage(
-      body.includedTests || [],
-    );
-    if (
-      (next.type === "Package" || body.type === "Package") &&
-      Object.prototype.hasOwnProperty.call(body, "includedTests")
-    ) {
-      const flat = [];
-      for (const t of next.includedTests) {
-        for (const p of t.parameters || []) flat.push(p);
-      }
-      next.parameters = normalizeParametersForStorage(flat);
-    }
-  }
-  return next;
 }
 
 function pickResultFields(param = {}) {
@@ -686,15 +649,8 @@ async function hydrateReceipts(ParameterModel, hospitalId, receiptsInput) {
 }
 
 module.exports = {
-  toObjectId,
-  normalizeParametersForStorage,
-  normalizeIncludedTestsForStorage,
-  normalizeDiagnosticBody,
-  resolveParametersForHospital,
   resolveDiagnosticBodyForHospital,
   hydrateDiagnostics,
-  hydrateParametersArray,
   hydrateReceipts,
   normalizeReceiptItemsForStorage,
-  toReceiptParameterForStorage,
 };

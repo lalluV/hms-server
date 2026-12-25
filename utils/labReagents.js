@@ -78,4 +78,4 @@ async function useReagents(req, receipt) {
   }
 }
 
-module.exports = { useReagents, planBatches };
+module.exports = { useReagents };
