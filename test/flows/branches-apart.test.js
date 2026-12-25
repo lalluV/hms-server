@@ -324,3 +324,16 @@ test("a hospital with one branch works as before, without choosing anything", as
   ok(await B.del(`/api/nurse-desc/${id(item)}`), "remove");
   assert.equal(rowsOf((await B.get("/api/nurse-desc")).body).length, 0);
 });
+
+test("money slips and the insurance bill know their branch, so they print its stamp and address", async () => {
+  const p = await register("Synthetic Papers", east);
+  const v = await visit(p, east);
+  ok(await A.post("/api/expenses", { category: "Rent", amount: 71, description: "East paper", date: today }, at(east)), "paid expense");
+  ok(await A.post("/api/expenses", { category: "Rent", amount: 72, description: "East due", date: today, paymentStatus: "Due" }, at(east)), "due expense");
+  const book = ok(await A.get(`/api/accounts/day-book?startDate=${today}&endDate=${today}`, at(null)), "day book");
+  assert.equal(String(rowsOf(book).find((r) => r.amount === 71)?.branchId), String(east._id));
+  const dues = ok(await A.get("/api/accounts/dues", at(null)), "dues");
+  assert.equal(String(dues.rows.find((r) => r.total === 72)?.branchId), String(east._id));
+  const bill = ok(await A.get(`/api/patients/${p.UMRNo}/interim-bill?prescriptionId=${v.prescriptionId}`, at(east)), "insurance bill");
+  assert.equal(String(bill.patient.branchId), String(east._id));
+});

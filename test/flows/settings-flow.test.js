@@ -163,14 +163,15 @@ test("a public lab report is signed only by the person who did it, with the bran
   assert.equal(unsigned.signerName, "", "not the referring doctor");
   assert.equal(unsigned.signatureUrl, null, "not any technician who has a signature");
   assert.equal(unsigned.hospital.city, "Kadapa");
-  const done = await see(await make({ branchId: north._id }, { completedBy: "LabTechnician hosp-a" }));
+  const done = await see(await make({ branchId: north._id, createdAt: new Date("2026-01-01") }, { completedBy: "LabTechnician hosp-a", completedAt: "2026-01-03T05:00:00.000Z" }));
+  assert.equal(done.reportedAt, "2026-01-03T05:00:00.000Z", "dated when the result was finished, not billed");
   assert.equal(done.signerName, "LabTechnician hosp-a");
   assert.equal(done.signatureUrl, "https://files.example.test/tech.png");
   assert.equal(done.hospital.address, "2 North Road, Kadapa");
   assert.equal(done.hospital.phone, "9876500000", "as the hospital corrected it");
   const approved = await see(await make({ approvals: { lab: { needed: true, by: { staffId: String(A.staff.Doctor._id), name: "Doctor hosp-a" }, at: new Date() } } }, { completedBy: "LabTechnician hosp-a" }));
   assert.equal(approved.signerName, "Doctor hosp-a");
-  assert.equal(approved.signatureLabel, "Doctor");
+  assert.equal(approved.signatureLabel, "Approved by");
   assert.equal(approved.signatureUrl, null, "the doctor has no signature on file");
 });
 

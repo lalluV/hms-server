@@ -1690,6 +1690,7 @@ router.get("/:id/interim-bill", async (req, res) => {
         age: patient.age,
         gender: patient.gender,
         phone: patient.phone,
+        branchId: coverageEvent.branchId || null,
         patient_type: stay ? "IP" : "OP",
         paymentMethod: coverageSubject.paymentMethod,
         insurance_providerId: coverageSubject.insurance_providerId,

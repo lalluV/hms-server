@@ -75,7 +75,7 @@ const moneyBack = (bill, total) => round(Math.max(total - num(bill.setOff), 0));
 function billMovements(kind, bill) {
   const rows = [];
   const source = sourceOf(kind, bill);
-  const base = { source, id: String(bill._id), ref: bill.billNumber || bill.receiptId || "", party: partyOf(bill), patientId: bill.vendorData ? "" : bill.patientId || "" };
+  const base = { source, id: String(bill._id), ref: bill.billNumber || bill.receiptId || "", party: partyOf(bill), patientId: bill.vendorData ? "" : bill.patientId || "", branchId: bill.branchId || null };
   const by = bill.modifiedBy?.[0]?.user || "";
   const add = (dir, amount, method, at, more = {}) =>
     amount > 0.004 && rows.push({ ...base, dir, amount: round(amount), method, at: new Date(at), day: dayOf(at), by, ...more });
@@ -131,7 +131,7 @@ const expenseDay = (e) => e.expenseDate || dayOf(e.createdAt);
 function expenseMovements(e) {
   if (e.cancelledAt || isStockCost(e)) return [];
   const base = {
-    source: "expense", id: String(e._id), ref: e.voucherNo || "", party: text(e.paidTo) || text(e.description) || "Expense",
+    source: "expense", id: String(e._id), ref: e.voucherNo || "", party: text(e.paidTo) || text(e.description) || "Expense", branchId: e.branchId || null,
     category: e.category, dir: "out", note: text(e.paidTo) ? text(e.description) : text(e.remarks), by: e.modifiedBy?.[0]?.user || "",
   };
   const rows = (e.payments || []).map((p) => ({ ...base, amount: round(p.amount), method: methodOf(p.method), at: new Date(p.paidAt), day: dayOf(p.paidAt), note: text(p.reference) || base.note, by: p.by || base.by, later: true }));
@@ -211,7 +211,7 @@ function dues(book, { finalFor = new Set(), openStays = new Set() } = {}) {
     const { returns, ...more } = extra;
     rows.push({
       group, source, id: String(doc._id), ref: doc.billNumber || doc.receiptId || doc.voucherNo || "",
-      party: partyOf(doc), phone: doc.vendorData?.mobile || doc.patientPhone || "", patientId: doc.vendorData ? "" : doc.patientId || "",
+      party: partyOf(doc), phone: doc.vendorData?.mobile || doc.patientPhone || "", patientId: doc.vendorData ? "" : doc.patientId || "", branchId: doc.branchId || null,
       day: dayOf(doc.createdAt), dueDate: text(doc.dueDate || doc.vendorData?.dueDate).slice(0, 10),
       total: round(num(doc.totalAmount)), due,
       admissionId: text(doc.admissionId), prescriptionId: text(doc.prescriptionId), ...more,

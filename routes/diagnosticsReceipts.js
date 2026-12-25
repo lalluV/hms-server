@@ -291,6 +291,9 @@ router.get("/public/:token", async (req, res) => {
       hospital: buildPublicHospital(hospital),
       receipt: publicReceipt,
       hospitalStamp,
+      // When the results on this report were finished, not when the bill was made.
+      reportedAt: (hydrated?.items || []).map((item) => item.completedAt || item.reportGeneratedAt)
+        .filter(Boolean).map((at) => new Date(at)).sort((a, b) => b - a)[0] || receipt.createdAt,
       ...signer,
       signers: [...new Map(signers.map((s) => [
         `${s.signatureLabel} ${s.signerName}`, { label: s.signatureLabel, name: s.signerName, url: s.signatureUrl },
