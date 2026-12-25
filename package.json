@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "main": "server.js",
   "scripts": {
-    "test": "node --test test/**/*.test.js",
+    "test": "node --test 'test/*.test.js'",
+    "test:flows": "node --test --test-concurrency=4 'test/flows/*.test.*js'",
+    "test:hospital": "node test/local-hospital/backend.js",
     "start": "node server.js",
     "seed": "node seed.js",
     "seed:portal-staff": "node scripts/seedPortalStaff.js",

@@ -1,7 +1,7 @@
 // Local end-to-end backend: throwaway MongoDB on 127.0.0.1:27999, outbound network blocked, secrets dummied.
 // Creates the synthetic hospital "lv-clinic-2919". Never uses port 27017 (that may be tunnelled to a live server).
 process.env.AUDIT_MONGO = "mongodb://127.0.0.1:27999";
-require("../tests/guard");
+require("../flows/guard");
 require("./mocks");
 const { spawn } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), net = require("net");
