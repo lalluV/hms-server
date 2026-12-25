@@ -233,6 +233,7 @@ app.use("/api/pharmacy-receipts", require("./routes/pharmacyReceipts"));
 app.use("/api/diagnostics-receipts", require("./routes/diagnosticsReceipts"));
 app.use("/api/discharge-summary", require("./routes/dischargeSummary"));
 app.use("/api/discharge-draft", require("./routes/dischargeDraft"));
+app.use("/api/approvals", require("./routes/approvals"));
 app.use("/api/opd-ai", require("./routes/opdAi"));
 app.use("/api/ipd-ai", require("./routes/ipdAi"));
 app.use("/api/era-ai", require("./routes/ipdAi"));

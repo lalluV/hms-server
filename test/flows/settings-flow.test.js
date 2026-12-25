@@ -168,7 +168,7 @@ test("a public lab report is signed only by the person who did it, with the bran
   assert.equal(done.signatureUrl, "https://files.example.test/tech.png");
   assert.equal(done.hospital.address, "2 North Road, Kadapa");
   assert.equal(done.hospital.phone, "9876500000", "as the hospital corrected it");
-  const approved = await see(await make({ verifiedBy: "Doctor hosp-a", verifiedAt: new Date() }, { completedBy: "LabTechnician hosp-a" }));
+  const approved = await see(await make({ approvals: { lab: { needed: true, by: { staffId: String(A.staff.Doctor._id), name: "Doctor hosp-a" }, at: new Date() } } }, { completedBy: "LabTechnician hosp-a" }));
   assert.equal(approved.signerName, "Doctor hosp-a");
   assert.equal(approved.signatureLabel, "Doctor");
   assert.equal(approved.signatureUrl, null, "the doctor has no signature on file");

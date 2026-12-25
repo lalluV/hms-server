@@ -1,3 +1,4 @@
+const { signedIn } = require("../utils/signers");
 const { writeAuditLog } = require("../utils/auditLog");
 const { claim } = require("../utils/inFlight");
 const express = require("express");
@@ -1090,6 +1091,7 @@ router.post("/", async (req, res) => {
         hospitalId: req.hospitalId,
         body: req.body,
         allowManualHospitalIds: isClinicalMode(req.entitlements),
+        person: await signedIn(req),
       });
       return res.status(result.httpStatus).json(result.payload);
     }

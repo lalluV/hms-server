@@ -1,4 +1,6 @@
 const { staffName } = require("../utils/staffName");
+const { signedIn } = require("../utils/signers");
+const { applyEraSign, eraContent } = require("../utils/eraSign");
 const { normalizeRole } = require("../config/rolePermissions");
 const { isStaleChart } = require("../utils/staleChart");
 const express = require("express");
@@ -236,6 +238,7 @@ router.post("/", async (req, res) => {
       hospitalId: req.hospitalId,
       body: req.body,
       allowManualHospitalIds: isClinicalMode(req.entitlements),
+      person: await signedIn(req),
     });
     return res.status(result.httpStatus).json(result.payload);
   } catch (error) {
@@ -778,6 +781,7 @@ router.put("/:id/era", async (req, res) => {
       hospitalId: req.hospitalId,
       admissionId: req.params.id,
       body: req.body,
+      person: await signedIn(req),
     });
     res.status(result.httpStatus).json(result.payload);
   } catch (error) {
@@ -919,6 +923,16 @@ router.put("/:id", async (req, res) => {
       }
       if (changes.procedures) {
         changes.procedures = keepBilling(stored.procedures, changes.procedures);
+      }
+      if (stored.eraSign) {
+        // The ERA form shows these too: its signatures follow the change.
+        const after = { ...stored, ...changes };
+        const changed = eraContent(after) !== eraContent(stored);
+        const newConsultant = String(after.doctorId || "") !== String(stored.doctorId || "");
+        if (changed || newConsultant) {
+          applyEraSign(after, { person: await signedIn(req), changed, newConsultant });
+          Object.assign(changes, { eraSign: after.eraSign, eraWaiting: after.eraWaiting || null });
+        }
       }
       updated = await IPAdmission.findOneAndUpdate(
         {

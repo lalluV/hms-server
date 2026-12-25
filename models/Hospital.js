@@ -53,8 +53,12 @@ const hospitalSchema = new mongoose.Schema(
       panNumber: { type: String },
       drugLicenseNumber: { type: String },
       labLicenseNumber: { type: String },
-      /** A second person approves lab reports before they are sent */
+      /** A doctor approves these reports before they are sent */
       labApproval: { type: Boolean, default: false },
+      radiologyApproval: { type: Boolean, default: false },
+      cardiologyApproval: { type: Boolean, default: false },
+      /** The usual doctor for each: { lab, radiology, cardiology }, staff ids */
+      reportApprovers: { type: mongoose.Schema.Types.Mixed },
       /** Shown above footer disclaimer on receipts */
       receiptFooterNote: { type: String },
       /** Bill Print Configuration (TatvaPractice / modern clinic format) */

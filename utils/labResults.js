@@ -3,9 +3,9 @@
  * test is complete, and keeps every value that was later corrected.
  */
 const { normalizeRole } = require("../config/rolePermissions");
+const { sectionOf } = require("./reportDepartments");
 
 const RESULT_ROLES = ["SuperAdmin", "Admin", "Doctor", "MO", "LabTechnician", "RadiologyTechnician", "Phlebotomist"];
-const APPROVER_ROLES = ["SuperAdmin", "Admin", "Doctor", "MO", "LabTechnician", "RadiologyTechnician"];
 
 class ResultError extends Error {
   constructor(message, status = 400, code) {
@@ -99,18 +99,20 @@ function stampTest(before, after, ctx) {
 
 /**
  * Compares incoming items with the stored ones.
- * `released`: the report was approved or sent, so a changed text needs a reason too.
- * Returns { items, changed, critical, corrections }.
+ * `released(section)`: the report was approved or sent, so a changed text needs a reason too.
+ * Returns { items, changed, critical, corrections, sections }; sections are those that changed.
  */
-function stampResults(stored = [], incoming = [], { by, role, reason, released = false, at = new Date().toISOString() }) {
-  const total = { changed: false, critical: false, corrections: [] };
+function stampResults(stored = [], incoming = [], { by, role, reason, released = () => false, at = new Date().toISOString() }) {
+  const total = { changed: false, critical: false, corrections: [], sections: new Set() };
   const old = new Map(stored.map((i) => [rowKey(i), i]));
   const items = incoming.map((item) => {
     const before = old.get(rowKey(item)) || (item.code ? stored.find((s) => s.code === item.code) : null);
     const run = (prev, next) => {
-      const ctx = { by, at, released, changed: false, critical: false, corrections: [] };
+      const section = sectionOf(next.deptname || item.deptname);
+      const ctx = { by, at, released: released(section), changed: false, critical: false, corrections: [] };
       const result = stampTest(prev, next, ctx);
       total.changed ||= ctx.changed;
+      if (ctx.changed) total.sections.add(section);
       total.critical ||= ctx.critical;
       total.corrections.push(...ctx.corrections);
       return result;
@@ -150,5 +152,5 @@ function isFullyReported(items = []) {
 const testsIn = (item) => (isPackage(item) ? item.includedTests : [item]);
 
 module.exports = {
-  APPROVER_ROLES, stampResults, isFullyReported, criticalSide, toNumber, testsIn, filled,
+  stampResults, isFullyReported, criticalSide, toNumber, testsIn, filled,
 };

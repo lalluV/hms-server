@@ -25,4 +25,10 @@ function isReportDeptName(value) {
   return REPORT_DEPT_REGEX.test(String(value || "").trim());
 }
 
-module.exports = { REPORT_DEPT_REGEX, isReportDeptName };
+/** Which approval a test falls under: "lab", "cardiology", or "radiology" for every other written report. */
+function sectionOf(deptname) {
+  if (/^cardiology$/i.test(String(deptname || "").trim())) return "cardiology";
+  return isReportDeptName(deptname) ? "radiology" : "lab";
+}
+
+module.exports = { REPORT_DEPT_REGEX, isReportDeptName, sectionOf };

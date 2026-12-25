@@ -85,10 +85,18 @@ function checkHospitalDetails(body, hospital) {
     if (["full", "clinical"].includes(String(mode).toLowerCase())) root.productMode = String(mode).toLowerCase();
     else errors.productMode = "Choose billing on or off";
   }
-  const { labApproval, billPrintSettings } = body?.settings || {};
-  if (labApproval !== undefined) {
-    if (typeof labApproval === "boolean") settings.labApproval = labApproval;
-    else errors.labApproval = "Choose yes or no";
+  const { billPrintSettings, reportApprovers } = body?.settings || {};
+  for (const key of ["labApproval", "radiologyApproval", "cardiologyApproval"]) {
+    const value = body?.settings?.[key];
+    if (value === undefined) continue;
+    if (typeof value === "boolean") settings[key] = value;
+    else errors[key] = "Choose yes or no";
+  }
+  if (reportApprovers !== undefined) {
+    const sent = reportApprovers && typeof reportApprovers === "object" && !Array.isArray(reportApprovers) ? reportApprovers : null;
+    const ids = ["lab", "radiology", "cardiology"].map((key) => [key, String(sent?.[key] || "")]);
+    if (sent && ids.every(([, id]) => !id || /^[a-f0-9]{24}$/i.test(id))) settings.reportApprovers = Object.fromEntries(ids);
+    else errors.reportApprovers = "Choose a doctor from the list";
   }
   if (billPrintSettings !== undefined) {
     if (billPrintSettings && typeof billPrintSettings === "object" && !Array.isArray(billPrintSettings)) settings.billPrintSettings = billPrintSettings;

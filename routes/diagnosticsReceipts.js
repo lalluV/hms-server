@@ -3,7 +3,7 @@ const express = require("express");
 const { reportSigner } = require("../utils/reportSigner");
 const { hospitalForBranch, hospitalStampFor } = require("../utils/hospitalDetails");
 const { writeAuditLog } = require("../utils/auditLog");
-const { REPORT_DEPT_REGEX } = require("../utils/reportDepartments");
+const { REPORT_DEPT_REGEX, sectionOf } = require("../utils/reportDepartments");
 const router = express.Router();
 const {
   claimReturn,
@@ -25,7 +25,9 @@ const {
   LAB_SERIES, saleProblem, purchaseProblem, labStockMoves, claimIndent, markReturned,
 } = require("../utils/labBills");
 const { recordPayment } = require("./accounts");
-const { APPROVER_ROLES, stampResults, isFullyReported } = require("../utils/labResults");
+const { stampResults, isFullyReported } = require("../utils/labResults");
+const { approvalSettings, approvalsAfterSave, awaitingSections, itemsOf } = require("../utils/reportApproval");
+const { signedIn } = require("../utils/signers");
 const { normalizeRole } = require("../config/rolePermissions");
 const { amountProblem } = require("../utils/billAmounts");
 const { resolveTenantConnection: getTenantConnection } = require("../utils/tenantRouter");
@@ -189,19 +191,17 @@ function buildPublicReceipt(receipt) {
   };
 }
 
-async function approvalIsOn(hospitalId) {
-  const hospital = await Hospital.findById(hospitalId).select("settings.labApproval").lean();
-  return Boolean(hospital?.settings?.labApproval);
-}
-
 /**
- * The hospital asks for a second person's approval and this report has none yet.
- * Reports entered before that was switched on are never held back.
+ * Sections of this bill that still need a doctor's approval. Reports entered
+ * before the hospital switched approval on are never held back.
  */
-async function awaitingApproval(hospitalId, receipt) {
-  if (receipt.verifiedAt || !receipt.approvalNeeded) return false;
-  return approvalIsOn(hospitalId);
+async function sectionsHeldBack(hospitalId, receipt) {
+  if (!receipt.approvals) return [];
+  return awaitingSections(receipt, (await approvalSettings(hospitalId)).on);
 }
+/** The items without the held-back sections. A package loses only those tests. */
+const withoutSections = (items, held) =>
+  held.length ? ["lab", "radiology", "cardiology"].filter((s) => !held.includes(s)).flatMap((s) => itemsOf(items, s)) : items;
 
 /**
  * PUBLIC (no auth): view a lab report via a signed token.
@@ -251,12 +251,9 @@ router.get("/public/:token", async (req, res) => {
     if (receipt.cancelledAt) {
       return res.status(404).json({ message: "This bill was cancelled." });
     }
-    if (await awaitingApproval(hospitalId, receipt)) {
-      return res.status(404).json({ message: "This report is being checked. Please try again later." });
-    }
-
+    const held = await sectionsHeldBack(hospitalId, receipt);
     const [hydrated] = await hydrateReceipts(Parameter, hospitalObjectId, [
-      { ...receipt, items: (receipt.items || []).filter((item) => !item.returned) },
+      { ...receipt, items: withoutSections((receipt.items || []).filter((item) => !item.returned), held) },
     ]);
     const publicReceipt = buildPublicReceipt(hydrated);
     if (publicReceipt && (!publicReceipt.patientAge || !publicReceipt.patientGender)) {
@@ -274,7 +271,7 @@ router.get("/public/:token", async (req, res) => {
     if (!hasLabResults && !hasRadiologyReports) {
       return res
         .status(404)
-        .json({ message: "No results are available for this report yet." });
+        .json({ message: held.length ? "This report is being checked. Please try again later." : "No results are available for this report yet." });
     }
 
     const hospitalPromise = Hospital.findById(hospitalId)
@@ -441,7 +438,7 @@ router.get("/", async (req, res) => {
     } else if (results === "ready") {
       andConditions.push({ overallStatus: { $in: ["Reports Uploaded", "completed"] } });
     } else if (results === "approval") {
-      andConditions.push({ type: "lab-sale", overallStatus: "Reports Uploaded", approvalNeeded: true, verifiedAt: null, cancelledAt: null });
+      andConditions.push({ type: "lab-sale", overallStatus: "Reports Uploaded", approvalWaiting: true, cancelledAt: null });
     } else if (results === "critical") {
       const isCritical = { $in: ["low", "high"] };
       andConditions.push({
@@ -551,7 +548,7 @@ router.get("/:id", async (req, res) => {
 /** Set by the server only; whatever a screen sends for these is dropped. */
 const SERVER_FIELDS = [
   "returnedQty", "returnVersion", "returnedAmount", "payments", "setOff", "hospitalId", "requestId", "indentId",
-  "verifiedBy", "verifiedAt", "approvalNeeded", "reportSentAt", "resultHistory", "criticalNotices", "sampleNo", "sampleRejections", "reagentUsage", "reagentsDone",
+  "approvals", "approvalWaiting", "reportSentAt", "resultHistory", "criticalNotices", "sampleNo", "sampleRejections", "reagentUsage", "reagentsDone",
 ];
 
 const RETURN_RULES = {
@@ -733,7 +730,7 @@ router.put("/:id", async (req, res) => {
       if (changes.items) {
         const stamped = stampResults(stored.items, keepStoredResults(stored.items, changes.items), {
           by, role: req.user?.type, reason: correctionReason, at: now.toISOString(),
-          released: Boolean(stored.verifiedAt || stored.reportSentAt),
+          released: (section) => Boolean(stored.approvals?.[section]?.at || stored.reportSentAt),
         });
         set.items = stamped.items;
         if (stamped.changed) {
@@ -748,9 +745,9 @@ router.put("/:id", async (req, res) => {
             delete set.overallStatus;
           }
           // A changed report needs approving again.
-          set.verifiedBy = null;
-          set.verifiedAt = null;
-          set.approvalNeeded = await approvalIsOn(req.hospitalId);
+          Object.assign(set, await approvalsAfterSave({
+            db: req.tenantDb, hospitalId: req.hospitalId, stored, items: stamped.items, sections: stamped.sections, me: await signedIn(req), at: now.toISOString(),
+          }));
           done = stamped.corrections.length ? "Results corrected" : all ? "Reports Uploaded" : "Results entered";
           if (stamped.corrections.length) push.resultHistory = { $each: stamped.corrections };
         }
@@ -806,9 +803,6 @@ router.post("/:id/send-whatsapp", async (req, res) => {
     }
 
     if (receipt.cancelledAt) return res.status(409).json({ message: "This bill was cancelled." });
-    if (await awaitingApproval(req.hospitalId, receipt)) {
-      return res.status(409).json({ message: "Approve this report before sending it." });
-    }
 
     const phone = await resolveReceiptPatientPhone(req, receipt);
     if (!phone) {
@@ -817,8 +811,15 @@ router.post("/:id/send-whatsapp", async (req, res) => {
         .json({ message: "Patient does not have a mobile number on file." });
     }
 
-    const items = Array.isArray(receipt.items) ? receipt.items : [];
     const radiologyOnly = req.body?.scope === "radiology";
+    const held = await sectionsHeldBack(req.hospitalId, receipt);
+    const asked = (receipt.items || []).filter((item) => !item.returned && (!radiologyOnly || isRadiologyItem(item)));
+    const items = withoutSections(asked, held);
+    // A blood report never waits for the X-ray on the same bill, and the other way round.
+    const labHeld = !radiologyOnly && held.includes("lab") && asked.some((item) => sectionOf(item.deptname) === "lab");
+    if (labHeld || (held.length && !items.length)) {
+      return res.status(409).json({ message: "Approve this report before sending it." });
+    }
     const summaryItems = radiologyOnly
       ? items.filter(
           (item) =>
@@ -948,13 +949,6 @@ router.post("/:id/sample/reject", labAction(LAB_ROLES, async ({ req, stored, by,
     set: { overallStatus: "Sample rejected", sampleCollectedAt: null, sampleCollectedBy: "", sampleNo: null },
     push: { sampleRejections: { reason, by, at: now, sampleNo: stored.sampleNo || "" } },
   };
-}));
-
-// A second look before the report goes out
-router.post("/:id/approve", labAction(APPROVER_ROLES, async ({ stored, by, now }) => {
-  if (!isFullyReported(stored.items)) return { error: "Finish every result before approving" };
-  if (stored.verifiedAt) return { error: "This report is already approved" };
-  return { action: "Report approved", set: { verifiedBy: by, verifiedAt: now } };
 }));
 
 // Who was told about a critical value

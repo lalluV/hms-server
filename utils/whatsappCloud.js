@@ -9,6 +9,7 @@ const axios = require("axios");
  *   WHATSAPP_API_VERSION (default: v21.0)
  *
  * Per-template name overrides (optional):
+ *   WHATSAPP_TEMPLATE_APPROVAL (to the doctor; URL button → /a/{{1}}; nothing is sent when unset)
  *   WHATSAPP_TEMPLATE_PRESCRIPTION
  *   WHATSAPP_TEMPLATE_APPOINTMENT_BOOKED
  *   WHATSAPP_TEMPLATE_APPOINTMENT_CONFIRMED
@@ -96,6 +97,13 @@ const TEMPLATE_CATALOG = {
     defaultName: "discharge_summary_ready_go",
     defaultLanguage: "en",
     /** body: patient, hospital, doctor — URL button suffix is the public token */
+    hasUrlButton: true,
+  },
+  approval_request: {
+    envKey: "WHATSAPP_TEMPLATE_APPROVAL",
+    defaultName: "approval_request",
+    defaultLanguage: "en",
+    /** body: doctor, hospital — opens the hospital's app, which asks for the login */
     hasUrlButton: true,
   },
 };
@@ -602,6 +610,7 @@ function mapWhatsAppHttpError(error, res) {
 
 module.exports = {
   normalizeDestination,
+  sendWhatsAppTemplate,
   sendWhatsAppTextMessage,
   sendPrescriptionWhatsApp,
   sendAppointmentWhatsApp,

@@ -577,10 +577,11 @@ async function logHospitalChange(req, before, after) {
     const log = { user: req.user, hospitalId: req.user.hospitalId, tenantDb: await resolveTenantConnection(req.user.hospitalId) };
     const own = (doc) => {
       const { logoUrl, settings = {}, name, address, city, state, zipCode, phone, email, website } = doc;
-      const { gstNumber, pharmacyGstNumber, panNumber, drugLicenseNumber, labLicenseNumber, receiptFooterNote, labApproval } = settings;
+      const { gstNumber, pharmacyGstNumber, panNumber, drugLicenseNumber, labLicenseNumber, receiptFooterNote, labApproval, radiologyApproval, cardiologyApproval } = settings;
       return {
         name, address, city, state, zipCode, phone, email, website, logo: logoUrl ? `Picture ${String(logoUrl).split("/").pop()}` : "",
         gstNumber, pharmacyGstNumber, panNumber, drugLicenseNumber, labLicenseNumber, receiptFooterNote, labReportsNeedApproval: Boolean(labApproval),
+        xRayReportsNeedApproval: Boolean(radiologyApproval), heartReportsNeedApproval: Boolean(cardiologyApproval),
       };
     };
     const { changes } = diffRecords(own(before), own(after));

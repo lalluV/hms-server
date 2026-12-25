@@ -1,7 +1,9 @@
 const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
-const { hospitalForBranch, stayBranch } = require("../utils/hospitalDetails");
-const { canSign } = require("../utils/recordAccess");
+const { hospitalForBranch, hospitalStampFor, stayBranch } = require("../utils/hospitalDetails");
+const { isAdmin, isSender, moveSummary, signRefusal, stayFor } = require("../utils/dischargeSign");
+const { signatureOf, signedIn } = require("../utils/signers");
+const { tellDoctor } = require("../utils/approvalMessage");
 const mongoose = require("mongoose");
 const { resolveAdmissionId } = require("../utils/summaryAdmission");
 const router = express.Router();
@@ -237,10 +239,17 @@ router.get("/public/:token", async (req, res) => {
       .lean();
 
     const hospital = await Hospital.findById(hospitalId).lean();
-    const approvedBy = draft.dischargeSummaryMeta?.approvedBy?.name || "";
+    const signer = draft.dischargeSummaryMeta?.approvedBy || {};
+    const preparedBy = draft.dischargeSummaryMeta?.preparedBy;
+    const approvedBy = signer.name || "";
+    const branchId = await stayBranch(connection, draft);
+    const [hospitalStamp, signatureUrl] = await Promise.all([
+      hospitalStampFor(connection, hospitalObjectId, branchId),
+      signatureOf(connection, hospitalObjectId, { staffId: signer.staffId || signer.userId }),
+    ]);
 
     return res.json({
-      hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, await stayBranch(connection, draft))),
+      hospital: buildPublicHospital(await hospitalForBranch(hospital, connection, branchId)),
       patient: {
         name: patient?.name || "Patient",
         age: patient?.age || "",
@@ -257,7 +266,12 @@ router.get("/public/:token", async (req, res) => {
         status: draft.dischargeSummaryStatus || "draft",
         condition: draft.dischargeCondition || "",
         approvedBy,
+        forDoctor: signer.forDoctor || "",
+        signedAt: signer.timestamp || "",
+        signatureUrl,
+        preparedBy: preparedBy?.name && preparedBy.name !== approvedBy ? preparedBy.name : "",
       },
+      hospitalStamp,
     });
   } catch (error) {
     console.error("Public discharge summary error:", error);
@@ -484,6 +498,7 @@ router.post("/:umrNo", async (req, res) => {
     const requested = payload.dischargeSummaryStatus || fromStatus || "draft";
     const isTransition =
       Boolean(req.body.statusTransition) && requested !== fromStatus;
+    let sendTo = null;
 
     if (isTransition) {
       if (!(ALLOWED_TRANSITIONS[fromStatus] || []).includes(requested)) {
@@ -492,30 +507,14 @@ router.post("/:umrNo", async (req, res) => {
           error: `Cannot move discharge summary from ${fromStatus || "new"} to ${requested}`,
         });
       }
-      if (requested === "approved") {
-        if (!canSign(req)) {
-          return res.status(403).json({
-            success: false,
-            error: "Only a doctor can sign a discharge summary.",
-          });
-        }
-        // The signer is whoever is signed in, never a name the client sends.
-        const signer = await req.tenantDb
-          .model("Staff")
-          .findOne({ _id: req.user.id })
-          .select("name regNo registrationNumber")
-          .lean();
-        const meta = { ...(payload.dischargeSummaryMeta || {}) };
-        meta.status = "approved";
-        meta.approvedBy = {
-          ...(meta.approvedBy || {}),
-          name: signer?.name || "",
-          regNo: signer?.regNo || signer?.registrationNumber || "",
-          userId: String(req.user?.id || req.user?._id || ""),
-          timestamp: new Date().toISOString(),
-        };
-        payload.dischargeSummaryMeta = meta;
-      }
+      const stay = await stayFor(req.tenantDb, hospitalId, { admissionId: resolved, umrNo });
+      const choice = req.body.signer || {};
+      const moved = await moveSummary({
+        db: req.tenantDb, hospitalId, person: await signedIn(req), stay, existing,
+        sent: payload.dischargeSummaryMeta || {}, from: fromStatus, to: requested, choice,
+      });
+      payload.dischargeSummaryMeta = moved.meta;
+      sendTo = moved.doctor;
     } else if (fromStatus === "approved") {
       // Saving the signed text again (before sending it) changes nothing.
       if (sameContent(existing, payload)) {
@@ -528,6 +527,20 @@ router.post("/:umrNo", async (req, res) => {
           "This discharge summary is signed. Revise (unlock) it before editing.",
       });
     } else if (existing) {
+      if (fromStatus === "pending_approval" && !sameContent(existing, payload)) {
+        // While it waits, only the doctor who signs it may still correct it.
+        const me = await signedIn(req);
+        const stay = await stayFor(req.tenantDb, hospitalId, { admissionId: resolved, umrNo });
+        if (!isAdmin(me) && signRefusal(me, stay, existing.dischargeSummaryMeta, fromStatus)) {
+          return res.status(409).json({
+            success: false,
+            code: "SUMMARY_SENT",
+            error: isSender(me, existing.dischargeSummaryMeta)
+              ? "This summary was sent for approval. Take it back to change it."
+              : "This summary is waiting for the doctor's approval and cannot be changed now.",
+          });
+        }
+      }
       // Plain saves never change approval state.
       payload.dischargeSummaryStatus = fromStatus || "draft";
       payload.dischargeSummaryMeta =
@@ -596,8 +609,14 @@ router.post("/:umrNo", async (req, res) => {
 
     if (!draft) return res.status(409).json(conflict);
 
-    return res.json({ success: true, draft });
+    const told = sendTo && resolved
+      ? await tellDoctor({ hospitalId, doctor: sendTo, kind: "discharge", id: String(resolved), requestId: payload.dischargeSummaryMeta.requestId })
+      : false;
+    return res.json({ success: true, draft, told });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, error: error.message, ...error.extra });
+    }
     console.error("Error saving discharge draft:", error);
     return res.status(500).json({
       success: false,

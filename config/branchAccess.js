@@ -40,6 +40,8 @@ const HOSPITAL_WIDE = [
   // Reads a paper invoice or answers a question; saving comes later.
   /^\/api\/pharmacy\/(process-invoice|ai-invoice-scan)\/?$/,
   /^\/api\/docmynd-agent(\/|$)/,
+  // A doctor signs papers of any branch; each paper keeps its own branch.
+  /^\/api\/approvals(\/|$)/,
   HISTORY_READERS,
 ];
 

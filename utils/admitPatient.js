@@ -11,6 +11,7 @@ const { isDay, localYmd, localHm } = require("./localDate");
 const { acrossBranches } = require("./tenantContext");
 const { otherBranchName } = require("./branchScope");
 const { referralOnEntry } = require("../services/referralService");
+const { applyEraSign, eraContent } = require("./eraSign");
 
 const isDuplicateKey = (error) => error?.code === 11000;
 
@@ -282,6 +283,8 @@ async function admitPatient({
   body,
   /** Clinical mode only: accept staff-entered hospital IP. */
   allowManualHospitalIds = false,
+  /** The signed-in person, who signs the ERA form by saving it. */
+  person = null,
 }) {
   const Patient = tenantDb.model("Patient");
   const IPAdmission = tenantDb.model("IPAdmission");
@@ -460,7 +463,7 @@ async function admitPatient({
           { $unset: { active: "", patient_status: "" } },
         );
         admission = await IPAdmission.create(
-          { ...stayPayload(payload, patient, hospitalId, ipNumber, ward), ...referrer },
+          { ...applyEraSign(stayPayload(payload, patient, hospitalId, ipNumber, ward), { person }), ...referrer },
         );
       } catch (error) {
         if (!isDuplicateKey(error)) throw error;
@@ -564,7 +567,7 @@ const ERA_EDITABLE_STATUSES = ["Admitted", "Refused Admission"];
  * Update the ER chart on an existing stay. Person fields go to the patient.
  * The live ward treatment and investigation lists are left in place.
  */
-async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
+async function updateEraChart({ tenantDb, hospitalId, admissionId, body, person = null }) {
   const Patient = tenantDb.model("Patient");
   const IPAdmission = tenantDb.model("IPAdmission");
   const payload = body || {};
@@ -628,6 +631,8 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
     };
   }
 
+  const contentBefore = eraContent(admission.toObject());
+  const prevDoctorId = String(admission.doctorId || "");
   const prevStatus = admission.patient_status;
   const prevWardId = admission.wardId || "";
   const prevBed = admission.selectedBed || "";
@@ -727,6 +732,11 @@ async function updateEraChart({ tenantDb, hospitalId, admissionId, body }) {
     admission.markModified("vitals");
   }
 
+  applyEraSign(admission, {
+    person,
+    changed: eraContent(admission.toObject()) !== contentBefore,
+    newConsultant: String(admission.doctorId || "") !== prevDoctorId,
+  });
   await admission.save();
   await IPAdmission.collection.updateOne(
     { _id: admission._id },

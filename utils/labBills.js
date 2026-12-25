@@ -1,4 +1,5 @@
 /** Rules for lab and radiology bills raised on a billing screen. */
+const { readyAgain } = require("./reportApproval");
 const { StockError } = require("./pharmacyStock");
 const { round } = require("./billBalance");
 
@@ -122,6 +123,7 @@ async function markReturned(Model, hospitalId, returnBill) {
       {
         $set: {
           items,
+          ...readyAgain(original.approvals, items),
           refundAmount: refunded,
           ...(all
             ? {

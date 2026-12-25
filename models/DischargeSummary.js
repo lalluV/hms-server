@@ -76,6 +76,7 @@ const dischargeSummarySchema = new mongoose.Schema(
 );
 
 dischargeSummarySchema.index({ hospitalId: 1, UMRNo: 1 });
+dischargeSummarySchema.index({ hospitalId: 1, dischargeSummaryStatus: 1 });
 // One summary per admission; existing duplicates must be merged before this index can build.
 dischargeSummarySchema.index(
   { hospitalId: 1, admissionId: 1 },

@@ -37,6 +37,9 @@ const ipAdmissionSchema = new mongoose.Schema(
     doctorId: { type: String },
     medicalOfficerName: { type: String },
     medicalOfficerId: { type: String },
+    /** Who filled, signed and last changed the ERA form (utils/eraSign.js) */
+    eraSign: { type: mongoose.Schema.Types.Mixed },
+    eraWaiting: { type: Boolean },
     patientRepresentiveOfficer: { type: String },
 
     // Consultant Cross-Practice History
@@ -170,6 +173,7 @@ const ipAdmissionSchema = new mongoose.Schema(
 ipAdmissionSchema.index({ hospitalId: 1, patientId: 1, admissionDate: -1 });
 ipAdmissionSchema.index({ hospitalId: 1, patient_status: 1, wardId: 1 });
 ipAdmissionSchema.index({ hospitalId: 1, ipNumber: 1 }, { unique: true });
+ipAdmissionSchema.index({ hospitalId: 1, eraWaiting: 1 }, { partialFilterExpression: { eraWaiting: true } });
 // At most one open stay per patient; existing duplicate open stays must be closed before this index can build.
 ipAdmissionSchema.index(
   { hospitalId: 1, patientId: 1 },

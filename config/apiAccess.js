@@ -64,6 +64,8 @@ const RULES = [
   [WRITE, /^\/api\/consent-templates(\/|$)/, [...CLINICAL, ...DESK]],
   [ANY, /^\/api\/(opd-ai|ipd-ai|era-ai|discharge-ai|discharge-summary|gemini-live|doctor-memory)(\/|$)/, CLINICAL],
   [WRITE, /^\/api\/discharge-draft(\/|$)/, CLINICAL],
+  // Who may sign which paper is decided in routes/approvals.js.
+  [ANY, /^\/api\/approvals(\/|$)/, [...CLINICAL, ...LAB]],
   [ANY, /^\/api\/(patients|prescriptions|ip-admissions|consultations|appointments|consents|certificates|insurance-cases|actions|advance-receipts|pharmacy-receipts|diagnostics-receipts|diagnostics-users|discharge-draft|indent-store)(\/|$)/, PATIENT_STAFF],
 ];
 

@@ -97,8 +97,8 @@ test("a finished result needs a reason to change, and the old value is kept", as
   const [h] = yes.body.resultHistory;
   assert.deepEqual([h.from, h.to, h.reason, h.by], ["5.0", "14", "Typing mistake", "LabTechnician hosp-a"]);
   assert.equal(yes.body.items[0].parameters[0].isCritical, false);
-  const wipe = await A.put(`${RC}/${bill._id}`, { resultHistory: [], verifiedAt: new Date(), items: yes.body.items }, L);
-  assert.equal(wipe.body.resultHistory.length, 1); assert.ok(!wipe.body.verifiedAt);
+  const wipe = await A.put(`${RC}/${bill._id}`, { resultHistory: [], approvals: { lab: { at: new Date() } }, items: yes.body.items }, L);
+  assert.equal(wipe.body.resultHistory.length, 1); assert.ok(!wipe.body.approvals?.lab?.at);
 });
 
 test("only lab staff and doctors enter results", async () => {
@@ -136,32 +136,35 @@ test("samples get a number, can be rejected with a reason, and taken again", asy
 test("a written report is free to edit until approved, then a change needs a reason", async () => {
   const bill = (await post(sale())).body; const u = `${RC}/${bill._id}`;
   const write = (d, textReport, o = {}) => A.put(u, { items: d.items.map((i) => ({ ...i, textReport, resultStatus: "completed" })), ...o }, L);
+  await env.Hospital.updateOne({ _id: A.h._id }, { $set: { "settings.labApproval": true } });
   const first = (await write(bill, "Normal")).body;
   const draft = await write(first, "Normal study"); assert.equal(draft.status, 200);
-  assert.equal((await A.post(`${u}/approve`, {}, { role: "Doctor" })).status, 200);
+  assert.equal((await A.post(`/api/approvals/lab/${bill._id}/approve`, {}, { role: "Doctor" })).status, 200);
+  await env.Hospital.updateOne({ _id: A.h._id }, { $set: { "settings.labApproval": false } });
   const no = await write(draft.body, "Enlarged"); assert.equal(no.body.code, "REASON_REQUIRED");
   const yes = await write(draft.body, "Enlarged", { correctionReason: "Typing mistake" });
   assert.equal(yes.body.resultHistory.at(-1).reason, "Typing mistake"); assert.equal(yes.body.resultHistory.at(-1).from, "Normal study");
-  assert.ok(!yes.body.verifiedAt);
+  assert.ok(!yes.body.approvals.lab.at);
 });
 
 test("approval: only finished reports, cleared by a later change, and it holds back WhatsApp", async () => {
   let bill = (await post(sale(undefined, { patientPhone: "9000000001" }))).body; const u = `${RC}/${bill._id}`;
-  assert.equal((await A.post(`${u}/approve`, {}, L)).status, 400);
+  const approve = (o) => A.post(`/api/approvals/lab/${bill._id}/approve`, {}, o);
+  assert.equal((await approve({ role: "Doctor" })).status, 409, "nothing to approve while it is switched off");
   const earlier = (await enter((await post(sale(undefined, { patientPhone: "" }))).body, { Haemoglobin: "14", Platelets: "200000" })).body;
   await env.Hospital.updateOne({ _id: A.h._id }, { $set: { "settings.labApproval": true } });
   // A report finished before approval was switched on is not held back (it only lacks a phone here).
   const old = await A.post(`${RC}/${earlier._id}/send-whatsapp`, { viewBaseUrl: "http://localhost" }, L);
   assert.equal(old.status, 400); assert.doesNotMatch(old.body.message, /Approve/);
   bill = (await enter(bill, { Haemoglobin: "14", Platelets: "200000" })).body;
-  assert.equal(bill.approvalNeeded, true);
+  assert.equal(bill.approvals.lab.needed, true); assert.equal(bill.approvalWaiting, true);
   const held = await A.post(`${u}/send-whatsapp`, { viewBaseUrl: "http://localhost" }, L);
   assert.equal(held.status, 409); assert.match(held.body.message, /Approve/);
-  assert.equal((await A.post(`${u}/approve`, {}, R)).status, 403);
-  const ok = await A.post(`${u}/approve`, {}, { role: "Doctor" });
-  assert.equal(ok.body.verifiedBy, "Doctor hosp-a");
-  const changed = await enter(ok.body, { Haemoglobin: "15" }, { correctionReason: "Recheck" });
-  assert.ok(!changed.body.verifiedAt);
+  for (const role of [L, R, { role: "Admin" }]) assert.equal((await approve(role)).status, 403, "only a doctor approves");
+  const ok = await approve({ role: "Doctor" });
+  assert.equal(ok.body.approvals.lab.by.name, "Doctor hosp-a");
+  const changed = await enter((await A.get(u)).body, { Haemoglobin: "15" }, { correctionReason: "Recheck" });
+  assert.ok(!changed.body.approvals.lab.at);
   await env.Hospital.updateOne({ _id: A.h._id }, { $set: { "settings.labApproval": false } });
   const told = await A.post(`${u}/critical-informed`, { informed: "Dr Rao" }, L);
   assert.equal(told.body.criticalNotices[0].informed, "Dr Rao");

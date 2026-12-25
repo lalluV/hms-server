@@ -51,10 +51,10 @@ const diagnosticsReceiptSchema = new mongoose.Schema(
     /** Number on the tube label, e.g. 261223-0001. */
     sampleNo: { type: String },
     sampleRejections: [{ _id: false, reason: String, by: String, at: Date, sampleNo: String }],
-    verifiedBy: { type: String },
-    verifiedAt: { type: Date },
-    /** Results were entered while the hospital asked for approval */
-    approvalNeeded: { type: Boolean },
+    /** A doctor's approval for each section: lab, radiology, cardiology (utils/reportApproval.js) */
+    approvals: { type: mongoose.Schema.Types.Mixed },
+    /** A finished report on this bill waits for a doctor */
+    approvalWaiting: { type: Boolean },
     /** Last time the report went to the patient */
     reportSentAt: { type: Date },
     /** Every value that replaced an earlier one. */
@@ -140,6 +140,7 @@ diagnosticsReceiptSchema.plugin(branchFieldPlugin);
 
 // Bill numbers are unique within a hospital, not across all of them.
 diagnosticsReceiptSchema.index({ hospitalId: 1, receiptId: 1 }, { unique: true });
+diagnosticsReceiptSchema.index({ hospitalId: 1, approvalWaiting: 1 }, { partialFilterExpression: { approvalWaiting: true } });
 
 diagnosticsReceiptSchema.index(
   { hospitalId: 1, requestId: 1 },
