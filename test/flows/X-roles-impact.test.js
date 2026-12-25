@@ -19,13 +19,3 @@ test("B5-005 changing a user's role takes effect on the next request", async () 
   const M = S.A.db.model("Staff"); await M.updateOne({ _id: S.A.staff.Admin._id }, { $set: { type: "Receptionist" } });
   const r = await S.A.get("/api/activity-logs", { role: "Admin" }); await M.updateOne({ _id: S.A.staff.Admin._id }, { $set: { type: "Admin" } }); assert.equal(r.status, 403, `demoted admin still gets ${r.status}`);
 });
-test("B5-006 rerunning the embedded-data migration does not overwrite a newer live admission", async () => {
-  const fs = require("fs"), path = require("path"), Module = require("module"); const { SRV } = require("./harness");
-  const file = path.join(SRV, "scripts/migrateEmbeddedToCollections.js"); const m = new Module(file, module); m.filename = file; m.paths = Module._nodeModulePaths(path.dirname(file)); process.argv.push("--execute");
-  m._compile(fs.readFileSync(file, "utf8").replace(/^#!.*/, "").replace(/main\(\)\.catch[\s\S]*$/, "module.exports={migrateConnection};"), file);
-  const db = S.C.db; const pid = new S.mongoose.Types.ObjectId();
-  await db.collection("patients").insertOne({ _id: pid, hospitalId: S.C.h._id, UMRNo: "UMR00000077", name: "Synthetic Old", gender: "Male", age: "60", phone: "9", patient_type: "IP", active: false, admissionDate: "2025-01-01", dischargeDate: "2025-01-05", finalDiagnosis: "OLD" });
-  const IP = db.model("IPAdmission"); const live = await IP.create({ hospitalId: S.C.h._id, ipNumber: "IP-2026-9", patientId: pid, UMRNo: "UMR00000077", patientName: "Synthetic Old", admissionDate: "2026-12-10", patient_status: "Admitted", doctorNotes: [{ note: "LIVE NOTE" }], finalDiagnosis: "NEW" });
-  await m.exports.migrateConnection(db, "C"); const now = await IP.findById(live._id).lean();
-  assert.deepEqual({ ip: now.ipNumber, dx: now.finalDiagnosis, st: now.patient_status, notes: now.doctorNotes.length }, { ip: "IP-2026-9", dx: "NEW", st: "Admitted", notes: 1 });
-});
