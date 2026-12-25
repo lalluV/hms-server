@@ -1,3 +1,4 @@
+const { CONTENT: ERA_CONTENT } = require("../utils/eraSign");
 const { AsyncResource } = require("async_hooks");
 const mongoose = require("mongoose");
 const { getActor } = require("./rolePermissions");
@@ -71,13 +72,12 @@ const labChange = (c) =>
  * Only important actions are logged. New records, first-time results,
  * printing, appointments and other routine saves are not.
  * op: create | edit | delete | send | event
- * plain: say that it was edited, without listing what.
  * only: the record fields that count; a save that changes none is not logged.
  */
 const RULES = [
   // Emergency assessment and inpatient record. Ward medicines are left out:
   // each medicine already keeps its own history of who gave or changed it.
-  { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/era\/?$/, op: "edit", area: "ERA form", model: "IPAdmission", find: byId("ipNumber"), plain: true },
+  { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/era\/?$/, op: "edit", area: "ERA form", model: "IPAdmission", find: byId("ipNumber"), only: ERA_CONTENT },
   { method: "POST", path: /^\/api\/ip-admissions\/([^/]+)\/discharge\/?$/, op: "edit", area: "Inpatient record", model: "IPAdmission", find: byId("ipNumber"), action: "Patient discharged", only: ["dischargeCondition", "finalBillAmount", "discount"] },
   { method: "PUT", path: /^\/api\/ip-admissions\/([^/]+)\/?$/, op: "edit", area: "Inpatient record", model: "IPAdmission", find: byId("ipNumber"), only: ["finalDiagnosis", "finalBillAmount", "discount"] },
   // Discharge summary
@@ -317,7 +317,7 @@ async function finishRule(req, { rule, match, before, body }) {
     area: rule.areaFor ? rule.areaFor(changes) : rule.area,
     action: rule.action || (before ? "Edited" : "Created"),
     doc: after,
-    changes: rule.plain ? [] : changes,
+    changes,
     merge: !rule.action && Boolean(before),
   });
 }

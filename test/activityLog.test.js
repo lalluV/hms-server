@@ -71,12 +71,12 @@ async function run({ method, path, docs, models = {}, body = {}, reply = {}, sta
 }
 const doc = { _id: "64b000000000000000000009", UMRNo: "U1" };
 
-test("ERA edit is recorded with person and patient, without details", async () => {
-  const [row] = await run({ method: "PUT", path: `/api/ip-admissions/${doc._id}/era`, docs: [{ ...doc, complaint: "Fever" }, { ...doc, complaint: "Fever, cough" }] });
+test("ERA edit is recorded with person and patient, and keeps the old words", async () => {
+  const [row] = await run({ method: "PUT", path: `/api/ip-admissions/${doc._id}/era`, docs: [{ ...doc, ernote: "Fever" }, { ...doc, ernote: "Fever, cough" }] });
   assert.equal(row.actor.name, "Dr. Test");
   assert.equal(row.actor.role, "Doctor");
   assert.equal(row.patientName, "Patient One");
-  assert.deepEqual(row.changes, []);
+  assert.deepEqual(row.changes, [{ field: "Presenting complaints", from: "Fever", to: "Fever, cough" }]);
 });
 
 test("summary approval is named as such", async () => {

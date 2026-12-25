@@ -127,7 +127,7 @@ const KINDS = {
       const patient = await req.tenantDb.model("Patient").findOne({ UMRNo: p.doc.UMRNo, hospitalId: req.hospitalId }).select("name age gender UMRNo phone").lean();
       const { summary, ...rest } = p.doc;
       return {
-        patient, branchId: p.stay.branchId || null, consultantDoctor: p.stay.consultantDoctor || "", meta: p.meta, html: safeHtml(summary || ""),
+        patient, branchId: p.stay.branchId || null, consultantDoctor: p.stay.consultantDoctor || "", doctorId: p.stay.doctorId || "", meta: p.meta, html: safeHtml(summary || ""),
         ...Object.fromEntries(["ipNumber", "admissionDate", "dischargeDate", "dischargeTime", "dischargeCondition"].map((k) => [k, rest[k] || ""])),
       };
     },

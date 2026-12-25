@@ -31,7 +31,7 @@ async function reportSigner(db, hospitalId, receipt, items, fallbackLabel) {
   return {
     signerName: name,
     signatureUrl: person?.signatureUrl || null,
-    signatureLabel: person?.type ? LABELS[person.type] || person.type : fallbackLabel,
+    signatureLabel: doctor ? "Approved by" : person?.type ? LABELS[person.type] || person.type : fallbackLabel,
   };
 }
 

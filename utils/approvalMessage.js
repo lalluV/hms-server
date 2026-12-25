@@ -5,8 +5,8 @@
  */
 const { sendWhatsAppTemplate } = require("./whatsappCloud");
 
-/** Opens the hospital's own app, which asks for the normal login. */
-const linkToken = ({ code, kind, id, requestId }) => [code, kind, id, requestId].join(".");
+/** Opens the hospital's own app, which asks for the normal login. No dots: a web server takes those for a file name. */
+const linkToken = ({ code, kind, id, requestId }) => [code, kind, id, requestId].join("~");
 
 /** Never fails the save: the doctor also sees it in the waiting box. */
 async function tellDoctor({ hospitalId, doctor, kind, id, requestId }) {

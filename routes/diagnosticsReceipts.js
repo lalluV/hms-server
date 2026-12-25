@@ -1,6 +1,6 @@
 const { safeHtml } = require("../utils/safeHtml");
 const express = require("express");
-const { reportSigner } = require("../utils/reportSigner");
+const { reportSigner, signerName } = require("../utils/reportSigner");
 const { hospitalForBranch, hospitalStampFor } = require("../utils/hospitalDetails");
 const { writeAuditLog } = require("../utils/auditLog");
 const { REPORT_DEPT_REGEX, sectionOf } = require("../utils/reportDepartments");
@@ -26,7 +26,7 @@ const {
 } = require("../utils/labBills");
 const { recordPayment } = require("./accounts");
 const { stampResults, isFullyReported } = require("../utils/labResults");
-const { approvalSettings, approvalsAfterSave, awaitingSections, itemsOf } = require("../utils/reportApproval");
+const { approvalSettings, approvalsAfterSave, awaitingSections, itemsOf, SECTIONS } = require("../utils/reportApproval");
 const { signedIn } = require("../utils/signers");
 const { normalizeRole } = require("../config/rolePermissions");
 const { amountProblem } = require("../utils/billAmounts");
@@ -255,17 +255,8 @@ router.get("/public/:token", async (req, res) => {
     const [hydrated] = await hydrateReceipts(Parameter, hospitalObjectId, [
       { ...receipt, items: withoutSections((receipt.items || []).filter((item) => !item.returned), held) },
     ]);
+    await fillAgeAndSex(connection, hospitalObjectId, [hydrated]);
     const publicReceipt = buildPublicReceipt(hydrated);
-    if (publicReceipt && (!publicReceipt.patientAge || !publicReceipt.patientGender)) {
-      const patient = await connection
-        .model("Patient")
-        .findOne({ hospitalId: hospitalObjectId, UMRNo: String(receipt.patientId || "") })
-        .select("age gender")
-        .lean()
-        .catch(() => null);
-      publicReceipt.patientAge = publicReceipt.patientAge || (patient?.age != null ? String(patient.age) : "");
-      publicReceipt.patientGender = publicReceipt.patientGender || patient?.gender || "";
-    }
     const hasLabResults = publicReceipt?.items?.length > 0;
     const hasRadiologyReports = publicReceipt?.radiologyReports?.length > 0;
     if (!hasLabResults && !hasRadiologyReports) {
@@ -283,11 +274,17 @@ router.get("/public/:token", async (req, res) => {
     const signerPromise = reportSigner(
       connection, hospitalObjectId, receipt, reportItems, radiologyOnly ? "Radiology Technician" : "Lab Incharge",
     );
+    // Blood tests, X-rays and heart tests on one bill are signed by different people.
+    const signersPromise = Promise.all(
+      SECTIONS.map((section) => itemsOf(hydrated?.items, section)).filter((items) => items.length && signerName(receipt, items))
+        .map((items) => reportSigner(connection, hospitalObjectId, receipt, items, "")),
+    );
 
-    const [hospital, hospitalStamp, signer] = await Promise.all([
+    const [hospital, hospitalStamp, signer, signers] = await Promise.all([
       hospitalPromise.then((row) => hospitalForBranch(row, connection, receipt.branchId)),
       hospitalStampFor(connection, hospitalObjectId, receipt.branchId),
       signerPromise,
+      signersPromise,
     ]);
 
     return res.json({
@@ -295,6 +292,9 @@ router.get("/public/:token", async (req, res) => {
       receipt: publicReceipt,
       hospitalStamp,
       ...signer,
+      signers: [...new Map(signers.map((s) => [
+        `${s.signatureLabel} ${s.signerName}`, { label: s.signatureLabel, name: s.signerName, url: s.signatureUrl },
+      ])).values()],
     });
   } catch (error) {
     console.error("Public lab report view error:", error);
@@ -306,7 +306,24 @@ applyTenantEntitlements(router, { moduleKey: "lab" });
 
 async function withLiveParameters(req, receipts) {
   const Parameter = req.tenantDb.model("Parameter");
-  return hydrateReceipts(Parameter, req.hospitalId, receipts);
+  const hydrated = await hydrateReceipts(Parameter, req.hospitalId, receipts);
+  await fillAgeAndSex(req.tenantDb, req.hospitalId, Array.isArray(hydrated) ? hydrated : [hydrated]);
+  return hydrated;
+}
+
+/** Old bills have no age or sex. Normal ranges depend on them, so they come from the patient. */
+async function fillAgeAndSex(db, hospitalId, receipts) {
+  const missing = receipts.filter((r) => r?.patientId && String(r.type || "lab-sale").startsWith("lab-sale") && (!r.patientAge || !r.patientGender));
+  if (!missing.length) return;
+  const patients = await db.model("Patient")
+    .find({ hospitalId, UMRNo: { $in: [...new Set(missing.map((r) => String(r.patientId)))] } })
+    .select("UMRNo age gender").lean();
+  const byUmr = new Map(patients.map((p) => [p.UMRNo, p]));
+  for (const receipt of missing) {
+    const patient = byUmr.get(String(receipt.patientId));
+    receipt.patientAge = receipt.patientAge || (patient?.age != null ? String(patient.age) : "");
+    receipt.patientGender = receipt.patientGender || patient?.gender || "";
+  }
 }
 
 async function findReceiptByIdOrNumber(DiagnosticsReceipt, hospitalId, id) {

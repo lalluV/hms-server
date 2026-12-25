@@ -70,4 +70,4 @@ function applyEraSign(stay, options) {
   return stay;
 }
 
-module.exports = { applyEraSign, eraContent, isWaiting, signOnSave };
+module.exports = { CONTENT, applyEraSign, eraContent, isWaiting, signOnSave };

@@ -40,6 +40,9 @@ test("ERA: the medical officer signs by saving, the consultant later, and a chan
   assert.equal(again.consultant, null); assert.equal(again.updatedBy.name, "MO hosp-a"); assert.ok(await inBox("Rao", a._id));
   const his = await era(a._id, "Rao", { ernote: "Chest pain since morning, ECG done" });
   assert.equal(his.consultant.name, "Dr Rao"); assert.equal(his.updatedBy.name, "Dr Rao"); assert.equal(his.officer.name, "MO hosp-a");
+  await new Promise((r) => setTimeout(r, 200));
+  const log = await A.db.model("ActivityLog").find({ area: "ERA form", recordId: String(a._id) }).lean();
+  assert.ok(log.flatMap((l) => l.changes || []).some((c) => /Chest pain/.test(JSON.stringify(c.from ?? c.before ?? c))), "the old words stay in History");
 });
 test("ERA: a nurse only enters, the consultant alone signs their own, and a refusal needs one signature", async () => {
   const a = await admit("Nurse");
@@ -62,7 +65,7 @@ test("discharge: sent, taken back, sent to another doctor, sent back, signed and
   const meta = first.body.draft.dischargeSummaryMeta; assert.equal(meta.assignedTo.name, "Dr Rao"); assert.equal(meta.preparedBy.name, "MO hosp-a");
   const message = sent.at(-1); assert.equal(message.to, "919111111111"); assert.equal(message.template.name, "approval_request");
   assert.ok(!JSON.stringify(message).includes("Synthetic Sign") && !/Angina/.test(JSON.stringify(message)), "no patient name or illness");
-  assert.equal(message.template.components[1].parameters[0].text, `hosp-a.discharge.${id}.${meta.requestId}`);
+  assert.equal(message.template.components[1].parameters[0].text, `hosp-a~discharge~${id}~${meta.requestId}`);
   assert.ok(await inBox("Rao", id, "discharge")); assert.equal((await open("discharge", id, "Rao", meta.requestId)).canApprove, true);
 
   assert.equal((await summary(a, "MO", { finalDiagnosis: "Changed" })).status, 409, "locked while it waits");
@@ -121,6 +124,7 @@ test("reports: each section has its own switch and doctor, and one never holds b
   const shown = await open("radiology", bill._id, "Doctor"); assert.equal(shown.canApprove, true); assert.equal(shown.paper.receipt.totalAmount, undefined);
   assert.equal((await act("radiology", bill._id, "approve", "Doctor", { seen: shown.seen })).status, 200);
   assert.equal((await wa("radiology")).status, 200); p = await page(); assert.equal(p.receipt.radiologyReports.length, 1);
+  assert.deepEqual(p.signers.map((s) => `${s.label}: ${s.name}`).slice(1), ["Approved by: Doctor hosp-a"], "one signature for each person, none for a missing section");
   const changed = await fill(bill, "Xray", "CX", { text: "Clear lungs" }); assert.ok(!changed.approvals.radiology.at, "a changed report needs approval again");
   const own = await make(); const his = await fill(own, "Rao", "CX"); assert.equal(his.approvals.radiology.by.name, "Dr Rao", "a doctor's own report is signed by saving it"); assert.ok(!his.approvalWaiting);
   await set({ radiologyApproval: false }); const off = await make(); const free = await fill(off, "Xray", "CX"); assert.equal(free.approvals.radiology.needed, false); assert.ok(!free.approvalWaiting);
